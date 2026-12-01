@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Download em ZIP e correção do NameError
+# Versão com Emojis e Download ZIP integrado
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -205,11 +205,11 @@ def metricas(p):
     return m
 
 # ---------- Interface ----------
-st.set_page_config("Gerenciador de redes", "📣", layout="wide")
-st.title("📣 Gerenciador de redes")
-st.info("Em desenvolvimento...")
+st.set_page_config("☕ Gerenciador de redes", "📣", layout="wide")
+st.title("☕ Gerenciador de redes")
+st.info("🫯 Em desenvolvimento...")
 
-t1, t2, t3, t4 = st.tabs(["Criar", "Fila", "Ao vivo", "Formatos"])
+t1, t2, t3, t4 = st.tabs(["🫆 Criar", "Fila", "✨ Ao vivo", "📍 Formatos"])
 
 def nome_seguro(s):
     return re.sub(r'[\\/:*?"<>|]+', "", s).strip().strip(".") or "sem-titulo"
@@ -295,40 +295,9 @@ with t1:
             h = st.time_input("Hora", h)
             
         b1, b2, b3 = st.columns(3)
-        agendar = b1.button("Agendar", type="primary", disabled=not prog, use_container_width=True)
-        enviar = b2.button("Enviar", use_container_width=True)
-        salvar = b3.button("Salvar post", use_container_width=True)
-
-        # O Botão de Download agora fica dentro do escopo onde 'base' já existe e foi processado
-        if up:
-            st.markdown("---")
-            st.markdown("**Baixar arte final apenas:**")
-            base_ref = ImageOps.exif_transpose(Image.open(up)).convert("RGBA")
-            rede_ref = nets[0] if nets else "Instagram"
-            f_ref = fmt(rede_ref, fm[rede_ref])
-            
-            temp_dl_path = f"uploads/download_{uuid.uuid4().hex}.jpg"
-            base_path_dl = "uploads/temp_base_dl.png"
-            tpl_path_dl = "uploads/temp_tpl_dl.png"
-            
-            base_ref.save(base_path_dl)
-            if up_template:
-                tpl_ref = ImageOps.exif_transpose(Image.open(up_template)).convert("RGBA")
-                tpl_ref.save(tpl_path_dl)
-            
-            final_img_path = criar_arte(base_path_dl, tpl_path_dl if up_template else None, f_ref, config_layout)
-            
-            with open(final_img_path, "rb") as file:
-                st.download_button(
-                    label="📥 Baixar Imagem (JPG)",
-                    data=file,
-                    file_name=f"arte_final_{nome_seguro(titulo) or 'post'}.jpg",
-                    mime="image/jpeg",
-                    use_container_width=True
-                )
-            
-            for p in [base_path_dl, tpl_path_dl, final_img_path]:
-                if os.path.exists(p): os.remove(p)
+        agendar = b1.button("⭐ Agendar", type="primary", disabled=not prog, use_container_width=True)
+        enviar = b2.button("📣 Enviar", use_container_width=True)
+        salvar = b3.button("💽 Salvar post", use_container_width=True)
 
     base = ImageOps.exif_transpose(Image.open(up)).convert("RGBA") if up else None
     template_img = ImageOps.exif_transpose(Image.open(up_template)).convert("RGBA") if up_template else None
@@ -357,13 +326,30 @@ with t1:
         if "Instagram" in nets and not up:
             return "O Instagram exige uma imagem."
 
-    # NOVO "SALVAR POST": Gera um ZIP com a imagem e o TXT
+    if agendar:
+        erro = validar()
+        if erro: st.error(erro)
+        else:
+            criar_post(dt.datetime.combine(d, h), "agendado")
+            st.success("Agendado! Acompanhe na aba Fila.")
+
+    if enviar:
+        erro = validar()
+        if erro: st.error(erro)
+        else:
+            pid = criar_post(dt.datetime.now(), "publicando")
+            with st.spinner("Publicando…"):
+                publicar(pid)
+            r = q("select status, erro from posts where id=?", (pid,))[0]
+            if r["status"] == "publicado": st.success("Publicado!")
+            else: st.error(r["erro"] or "Falha ao publicar.")
+
+    # O botão Salvar post (ZIP)
     if salvar:
         erro = validar(True)
         if erro: 
             st.error(erro)
         else:
-            # Gera a arte em memória
             if up:
                 rede_ref = nets[0]
                 f_ref = fmt(rede_ref, fm[rede_ref])
@@ -383,7 +369,6 @@ with t1:
             else:
                 img_bytes = None
 
-            # Cria o arquivo ZIP em memória
             zip_buffer = io.BytesIO()
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 if img_bytes:
