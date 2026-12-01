@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Emojis e Download ZIP integrado
+# Versão com café colorido e aba Fila atualizada
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -205,11 +205,15 @@ def metricas(p):
     return m
 
 # ---------- Interface ----------
-st.set_page_config("☕ Gerenciador de redes", "📣", layout="wide")
-st.title("☕ Gerenciador de redes")
+st.set_page_config("Gerenciador de redes", "📣", layout="wide")
+
+# Usando HTML para forçar o emoji do café colorido
+st.markdown("<h1 style='display:flex; align-items:center; gap:10px;'><img src='https://em-content.zobj.net/source/apple/391/hot-beverage_2615.png' width='40'> Gerenciador de redes</h1>", unsafe_allow_html=True)
+
 st.info("🫯 Em desenvolvimento...")
 
-t1, t2, t3, t4 = st.tabs(["🫆 Criar", "Fila", "✨ Ao vivo", "📍 Formatos"])
+# Adicionado o sino na Fila
+t1, t2, t3, t4 = st.tabs(["🫆 Criar", "🔔 Fila", "✨ Ao vivo", "📍 Formatos"])
 
 def nome_seguro(s):
     return re.sub(r'[\\/:*?"<>|]+', "", s).strip().strip(".") or "sem-titulo"
@@ -344,7 +348,6 @@ with t1:
             if r["status"] == "publicado": st.success("Publicado!")
             else: st.error(r["erro"] or "Falha ao publicar.")
 
-    # O botão Salvar post (ZIP)
     if salvar:
         erro = validar(True)
         if erro: 
