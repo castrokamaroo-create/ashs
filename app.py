@@ -520,4 +520,67 @@ with t1:
             
             st.success("Arquivo ZIP pronto para download!")
             st.download_button(
-                label="📥 Baixar ZIP (Imagem + Leg
+                label="📥 Baixar ZIP (Imagem + Legenda)",
+                data=zip_buffer.getvalue(),
+                file_name=f"{nome_seguro(titulo)}.zip",
+                mime="application/zip",
+                use_container_width=True
+            )
+
+with t2:
+    for p in q("select * from posts order by quando"):
+        i = p["id"]
+        with st.expander(f"{ICON[p['status']]} {p['quando'].replace('T', ' ')} · {', '.join(json.loads(p['nets']))}"):
+            if p["img"]:
+                st.image(p["img"], width=160)
+            if p["status"] == "agendado":
+                nc = st.text_area("Legenda", p["legenda"], key=f"c{i}")
+                nd = st.text_input("Data/hora (AAAA-MM-DDTHH:MM)", p["quando"], key=f"d{i}")
+                a, b, c = st.columns(3)
+                if a.button("Salvar", key=f"s{i}"):
+                    q("update posts set legenda=?, quando=? where id=?", (nc, nd, i)); st.rerun()
+                if b.button("Publicar agora", key=f"p{i}"):
+                    publicar(i); st.rerun()
+                if c.button("Excluir", key=f"x{i}"):
+                    q("delete posts where id=?", (i,)); st.rerun()
+            else:
+                st.write(p["legenda"])
+                if p["erro"]: st.error(p["erro"])
+                if st.button("Excluir", key=f"x{i}"):
+                    q("delete posts where id=?", (i,)); st.rerun()
+
+@st.fragment(run_every=30)
+def ao_vivo():
+    posts = q("select * from posts where status in ('publicado','parcial') order by quando desc")
+    if not posts: st.info("As métricas aparecem aqui depois da primeira publicação.")
+    for p in posts:
+        st.markdown(f"**{p['legenda'][:60] or '(sem legenda)'}**")
+        for rede, v in metricas(p).items():
+            if rede == "erro": st.caption(f"Não foi possível ler métricas: {v}")
+            elif rede == "aviso": st.caption(v)
+            else: st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
+
+with t3:
+    st.caption("Atualiza sozinho a cada 30 segundos.")
+    ao_vivo()
+
+with t4:
+    st.caption("Confira as medidas nas páginas oficiais de cada rede e ajuste aqui quando mudarem.")
+    novo = st.data_editor(formatos(), num_rows="dynamic", use_container_width=True)
+    if st.button("Salvar formatos"):
+        registros = novo.to_dict("records") if hasattr(novo, "to_dict") else list(novo)
+        for r in registros:
+            if not all(k in r for k in ("rede", "nome", "w", "h", "limite")):
+                st.error(f"Formato inválido: {r}")
+                st.stop()
+        json.dump(registros, open("formatos.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        st.success("Salvo.")
+
+# ---------- Rodapé ----------
+st.markdown("---")
+st.markdown(
+    "<div style='text-align: center; color: gray; font-size: 14px; padding-bottom: 20px;'>"
+    "> Criador por ☕ castro, kamaroo_"
+    "</div>", 
+    unsafe_allow_html=True
+)
