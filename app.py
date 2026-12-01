@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Pré-visualização Fixa na Rolagem (Corrigida)
+# Versão com Pré-visualização 100% Fixa
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -322,22 +322,25 @@ def mockup(rede, base, template_img, f, cap, config, conta="sua_conta"):
     st.caption(f"Formato: {f['nome']} · {f['w']}×{f['h']} px")
 
 with t1:
-    # CSS ATUALIZADO: Garante o sticky e permite rolagem interna se a tela for pequena
+    # O SEGREDO DO STICKY: Ocultar os contêineres invisíveis do Streamlit que quebram o CSS
     st.markdown("""
         <style>
-            div[data-testid="column"]:nth-of-type(2) {
+            /* Retira a limitação de altura da página principal */
+            [data-testid="stAppViewContainer"] > .main {
+                overflow: visible !important;
+            }
+            
+            /* Alinha as colunas no topo */
+            div[data-testid="column"] {
+                align-self: flex-start;
+            }
+            
+            /* Força a segunda coluna a ficar presa */
+            div[data-testid="column"]:nth-of-type(2) > div:first-child {
                 position: -webkit-sticky !important;
                 position: sticky !important;
-                top: 2rem !important; 
-                align-self: flex-start !important;
-                z-index: 99 !important;
-                /* Caso o preview seja maior que a tela, permite rolar dentro dele mesmo */
-                max-height: calc(100vh - 4rem) !important;
-                overflow-y: auto !important; 
-            }
-            /* Esconde a barra de rolagem feia do preview */
-            div[data-testid="column"]:nth-of-type(2)::-webkit-scrollbar {
-                display: none;
+                top: 2rem !important;
+                z-index: 100;
             }
         </style>
     """, unsafe_allow_html=True)
@@ -375,7 +378,6 @@ with t1:
             st.markdown("**Título**")
             config_layout["titulo_txt"] = st.text_area("Título (Enter para quebrar)", value=config_layout.get("titulo_txt", ""), height=70)
             
-            # Os controles aparecem SEMPRE (não depende de ter texto)
             c1, c2, c3 = st.columns(3)
             config_layout["titulo_fonte"] = c1.selectbox("Fonte", OPCOES_FONTES, index=OPCOES_FONTES.index(config_layout.get("titulo_fonte", "arial")), key="tf")
             config_layout["titulo_size"] = c2.number_input("Tamanho (px)", value=config_layout.get("titulo_size", 80), step=5, key="ts")
