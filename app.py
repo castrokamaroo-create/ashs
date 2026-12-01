@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Movimentação Livre da Imagem (X e Y)
+# Versão com Movimentação Livre Infinita (Setas e Números)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -59,29 +59,26 @@ def log(post_id, nivel, msg):
 
 # ---------- Processamento de Imagem ----------
 def criar_arte(base_path, template_path, f, config):
-    """Cria a arte final com movimentação livre."""
+    """Cria a arte final com movimentação infinita."""
     w, h = f["w"], f["h"]
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     
     if base_path and os.path.exists(base_path):
         im = ImageOps.exif_transpose(Image.open(base_path)).convert("RGBA")
         
-        # O Zoom agora permite de 10% (minúsculo) até 500% (gigante)
         zoom = config.get("zoom", 100) / 100.0
         nw, nh = int(w * zoom), int(h * zoom)
-        
-        # Fit apenas para não distorcer a imagem original
         im = ImageOps.fit(im, (nw, nh), Image.LANCZOS)
         
-        # Posições de -100% a 200% (permite esconder partes da imagem no limite)
+        # Posição em pixels brutos (permite ir para qualquer lugar)
+        # O padrão 50 significa centralizado.
         pos_x = config.get("pos_x", 50)
         pos_y = config.get("pos_y", 50)
         
-        # O cálculo permite que a imagem saia pelas bordas
-        offset_x = int((w - nw) * (pos_x / 100.0))
-        offset_y = int((h - nh) * (pos_y / 100.0))
+        # Centraliza a imagem no canvas baseado na posição
+        offset_x = int((w - nw) / 2) + pos_x
+        offset_y = int((h - nh) / 2) + pos_y
         
-        # Ao colar no canvas, o que passar das bordas é automaticamente cortado
         canvas.alpha_composite(im, (offset_x, offset_y))
 
     if template_path and os.path.exists(template_path):
@@ -100,8 +97,8 @@ def criar_arte(base_path, template_path, f, config):
         bbox = draw.textbbox((0, 0), txt, font=font)
         tw = bbox[2] - bbox[0]
         
-        tx = (w - tw) // 2
-        ty = int(h * (config.get("txt_pos_y", 80) / 100.0))
+        tx = (w - tw) // 2 + config.get("txt_pos_x", 0)
+        ty = int(h * (config.get("txt_pos_y", 80) / 100.0)) + config.get("txt_pos_y_px", 0)
         
         cor = config.get("txt_cor", "#FFFFFF")
         draw.text((tx+2, ty+2), txt, font=font, fill="black")
@@ -260,7 +257,7 @@ with t1:
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
     
-    config_layout = {"pos_x": 50, "pos_y": 50, "zoom": 100, "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_y": 80}
+    config_layout = {"pos_x": 0, "pos_y": 0, "zoom": 100, "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_y": 80}
     
     with esq:
         titulo = st.text_input("Título do post", help="Usado como nome da pasta ao salvar offline.")
@@ -274,17 +271,18 @@ with t1:
         if aplicar_template:
             up_template = st.file_uploader("Envie o Template (PNG com transparência)", type=["png", "webp"])
             
-            st.markdown("**Ajuste a Imagem de Fundo:**")
-            # Sliders agora vão de -150 a 250 (permite jogar a imagem totalmente pra fora)
-            config_layout["pos_x"] = st.slider("Posição X (Esquerda/Direita)", -150, 250, 50)
-            config_layout["pos_y"] = st.slider("Posição Y (Cima/Baixo)", -150, 250, 50)
-            config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 400, 100, step=5)
+            st.markdown("**Ajuste a Imagem de Fundo (Livre):**")
+            
+            # Sliders amplos (o usuário pode deslizar ou clicar no número e digitar)
+            config_layout["pos_x"] = st.number_input("Posição X (Esquerda/Direita)", value=0, step=10)
+            config_layout["pos_y"] = st.number_input("Posição Y (Cima/Baixo)", value=0, step=10)
+            config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 1000, 100, step=10)
             
             st.markdown("**Adicione Texto Livre (opcional):**")
             config_layout["texto"] = st.text_input("Texto na imagem", "")
             if config_layout["texto"]:
                 ct1, ct2, ct3 = st.columns(3)
-                config_layout["txt_size"] = ct1.slider("Tamanho da fonte", 10, 200, 50)
+                config_layout["txt_size"] = ct1.slider("Tamanho da fonte", 10, 300, 50)
                 config_layout["txt_cor"] = ct2.color_picker("Cor do texto", "#FFFFFF")
                 config_layout["txt_pos_y"] = ct3.slider("Posição Vertical", 0, 100, 80)
 
@@ -344,7 +342,7 @@ with t1:
              txt_livre, txt_cor, txt_size, txt_pos_y, nets, fmts, quando, status) 
              values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (cap, path, tpl_path, 
-           config_layout.get("pos_x", 50), config_layout.get("pos_y", 50), config_layout.get("zoom", 100),
+           config_layout.get("pos_x", 0), config_layout.get("pos_y", 0), config_layout.get("zoom", 100),
            config_layout.get("texto", ""), config_layout.get("txt_cor", "#FFFFFF"), config_layout.get("txt_size", 50), config_layout.get("txt_pos_y", 80),
            json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
         return q("select max(id) as i from posts")[0]["i"]
