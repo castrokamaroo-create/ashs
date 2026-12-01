@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Correção de Tamanho de Fonte e Google Fonts
+# Versão com Suporte a Múltiplas Linhas no Texto da Imagem
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -8,8 +8,6 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 import io
 import zipfile
-from urllib.request import urlopen
-from io import BytesIO
 
 load_dotenv()
 G = f"https://graph.facebook.com/{os.getenv('GRAPH_VERSION', 'v23.0')}"
@@ -24,7 +22,6 @@ os.makedirs(SALVOS, exist_ok=True)
 # ---------- Cache de Fontes ----------
 @st.cache_resource
 def baixar_fontes():
-    """Baixa as fontes do Google Fonts e retorna um dicionário de caminhos."""
     fontes = {
         "Roboto": "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth,wght%5D.ttf",
         "Oswald": "https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf",
@@ -37,7 +34,6 @@ def baixar_fontes():
         try:
             resp = requests.get(url, timeout=10)
             if resp.status_code == 200 and len(resp.content) > 1000:
-                # Salva em um arquivo temporário para o PIL ler
                 path = f"uploads/font_{nome.replace(' ', '_')}.ttf"
                 with open(path, "wb") as f:
                     f.write(resp.content)
@@ -93,7 +89,7 @@ def log(post_id, nivel, msg):
 
 # ---------- Processamento de Imagem ----------
 def criar_arte(base_path, template_path, f, config):
-    """Cria a arte final com movimentação infinita e texto formatado."""
+    """Cria a arte final com movimentação infinita e texto formatado em múltiplas linhas."""
     w, h = f["w"], f["h"]
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     
@@ -122,72 +118,82 @@ def criar_arte(base_path, template_path, f, config):
     if txt:
         draw = ImageDraw.Draw(canvas)
         
-        # Carrega Fonte (CORREÇÃO: Tratamento robusto para fontes do Google e do sistema)
+        # Carrega Fonte
         font_name = config.get("txt_fonte", "arial")
         font_size = int(config.get("txt_size", 50))
         font_path = None
         
-        # Verifica se a fonte escolhida é uma das do Google
         if font_name in fontes_baixadas:
             font_path = fontes_baixadas[font_name]
         else:
-            # Tenta fontes do sistema
             if font_name == "arial": font_path = "arial.ttf"
             elif font_name == "courier": font_path = "cour.ttf"
             elif font_name == "times": font_path = "times.ttf"
         
-        # Carrega a fonte com o tamanho correto. Se falhar, usa o default COM tamanho.
         try:
             if font_path and os.path.exists(font_path):
                 font = ImageFont.truetype(font_path, font_size)
             else:
-                # Fallback: tenta carregar do sistema ou usa default com tamanho explícito
                 font = ImageFont.truetype("arial.ttf", font_size)
         except Exception:
-            # CORREÇÃO CRÍTICA: load_default(size) garante que o tamanho seja respeitado
             font = ImageFont.load_default(size=font_size)
             
-        # Se for negrito, tenta carregar a versão Bold (apenas para fontes do sistema)
         if config.get("txt_bold", 0):
             try:
                 bold_path = font_path.replace(".ttf", "bd.ttf") if font_path else "arialbd.ttf"
                 font = ImageFont.truetype(bold_path, font_size)
             except:
-                pass # Mantém a fonte normal se não achar a bold
+                pass
         
-        bbox = draw.textbbox((0, 0), txt, font=font)
-        tw = bbox[2] - bbox[0]
+        # CORREÇÃO: Quebra o texto em várias linhas caso tenha Enter (\n)
+        linhas = txt.split('\n')
         
-        # Posição X baseada no alinhamento (Left, Center, Right)
+        # Descobre a altura de uma linha para calcular o espaçamento
+        bbox_linha = draw.textbbox((0, 0), "A", font=font)
+        altura_linha = bbox_linha[3] - bbox_linha[1]
+        espacamento = int(altura_linha * 1.2) # 20% de espaço entre linhas
+        
+        # Ponto de partida do bloco de texto
         align = config.get("txt_align", "center")
-        pos_x = config.get("txt_pos_x", 0)
+        pos_x_offset = config.get("txt_pos_x", 0)
+        ty_base = int(h * (config.get("txt_pos_y", 50) / 100.0))
         
-        if align == "left":
-            tx = (w // 2) - (tw // 2) + pos_x - (tw // 2)
-        elif align == "right":
-            tx = (w // 2) - (tw // 2) + pos_x + (tw // 2)
-        else:
-            tx = (w // 2) - (tw // 2) + pos_x
-            
-        ty = int(h * (config.get("txt_pos_y", 50) / 100.0)) + config.get("txt_pos_y_px", 0)
-        
-        # Cores
         cor = config.get("txt_cor", "#FFFFFF")
         
-        # Desenha Sombra
+        # Configuração da Sombra
+        s_cor = None
         if config.get("txt_sombra", 1):
             s_cor_hex = config.get("txt_sombra_cor", "#000000")
             s_alfa = config.get("txt_sombra_alfa", 255)
             s_rgb = tuple(int(s_cor_hex.lstrip('#')[i:i+2], 16) for i in (0, 2, 4))
             s_cor = s_rgb + (s_alfa,)
-            draw.text((tx+2, ty+2), txt, font=font, fill=s_cor)
         
-        # Desenha Texto Principal
-        draw.text((tx, ty), txt, font=font, fill=cor)
-        
-        # Desenha Sublinhado
-        if config.get("txt_underline", 0):
-            draw.line([(tx, ty + font_size), (tx + tw, ty + font_size)], fill=cor, width=2)
+        # Loop para desenhar cada linha
+        for i, linha in enumerate(linhas):
+            if not linha: continue # Pula linhas vazias
+            
+            bbox = draw.textbbox((0, 0), linha, font=font)
+            tw = bbox[2] - bbox[0]
+            
+            if align == "left":
+                tx = (w // 2) - (tw // 2) + pos_x_offset - (tw // 2)
+            elif align == "right":
+                tx = (w // 2) - (tw // 2) + pos_x_offset + (tw // 2)
+            else:
+                tx = (w // 2) - (tw // 2) + pos_x_offset
+                
+            ty = ty_base + (i * espacamento)
+            
+            # Sombra
+            if s_cor:
+                draw.text((tx+2, ty+2), linha, font=font, fill=s_cor)
+            
+            # Texto
+            draw.text((tx, ty), linha, font=font, fill=cor)
+            
+            # Sublinhado
+            if config.get("txt_underline", 0):
+                draw.line([(tx, ty + font_size), (tx + tw, ty + font_size)], fill=cor, width=2)
 
     out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
     canvas.convert("RGB").save(out, quality=92)
@@ -372,24 +378,21 @@ with t1:
             
             st.markdown("---")
             st.markdown("**Adicione Texto Livre (opcional):**")
-            config_layout["texto"] = st.text_input("Texto na imagem", "")
+            # CORREÇÃO: Alterado de text_input para text_area para permitir Enter
+            config_layout["texto"] = st.text_area("Texto na imagem (aperte Enter para pular linha)", height=100)
+            
             if config_layout["texto"]:
-                # Lista de fontes (Sistema + Google)
                 opcoes_fontes = ["arial", "courier", "times"] + list(fontes_baixadas.keys())
                 
-                # Linha 1: Fonte, Tamanho, Alinhamento
                 c1, c2, c3 = st.columns(3)
                 config_layout["txt_fonte"] = c1.selectbox("Fonte", opcoes_fontes, format_func=lambda x: x.capitalize())
-                # CORREÇÃO: Aumentado o limite máximo do slider para 500
                 config_layout["txt_size"] = c2.slider("Tamanho (px)", 10, 500, 50)
                 config_layout["txt_align"] = c3.selectbox("Alinhamento", ["center", "left", "right"], format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x])
                 
-                # Linha 2: Posição X e Y
                 c4, c5 = st.columns(2)
                 config_layout["txt_pos_x"] = c4.number_input("Texto Posição X", value=0, step=10)
                 config_layout["txt_pos_y"] = c5.slider("Texto Posição Y (%)", 0, 100, 50)
                 
-                # Linha 3: Estilo, Cor e Sombra
                 st.markdown("**Estilo do Texto:**")
                 c6, c7, c8 = st.columns(3)
                 config_layout["txt_bold"] = c6.checkbox("Negrito", value=False)
