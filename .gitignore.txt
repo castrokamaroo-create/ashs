@@ -1,0 +1,5 @@
+posts.db
+formatos.json
+uploads/
+salvos/
+.env

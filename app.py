@@ -1,9 +1,9 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com suporte a Templates/Máscaras ("Aplique Modelo")
+# Versão com Editor de Template (Posição da imagem e Texto Livre)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw, ImageFont
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 
@@ -17,7 +17,7 @@ ICON = {"agendado": "⏰", "publicando": "⏳", "publicado": "✅", "parcial": "
 os.makedirs("uploads", exist_ok=True)
 os.makedirs(SALVOS, exist_ok=True)
 
-# ---------- Formatos (editáveis na aba Formatos, salvos em formatos.json) ----------
+# ---------- Formatos ----------
 PADRAO = [
     {"rede": "Instagram", "nome": "Feed retrato 4:5", "w": 1080, "h": 1350, "limite": 2200},
     {"rede": "Instagram", "nome": "Feed quadrado", "w": 1080, "h": 1080, "limite": 2200},
@@ -41,9 +41,13 @@ def q(sql, args=()):
         c.row_factory = sqlite3.Row
         return c.execute(sql, args).fetchall()
 
+# Novas colunas na tabela para salvar as configurações do template
 q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
+     tpl_pos_x integer default 50, tpl_pos_y integer default 50, tpl_zoom integer default 100,
+     txt_livre text default '', txt_cor text default '#FFFFFF', txt_size integer default 50, txt_pos_y integer default 80,
      nets text, fmts text, quando text, status text default 'agendado',
      ids text default '{}', erro text default '')""")
+
 q("""create table if not exists logs(id integer primary key, post_id integer,
      quando text, nivel text, msg text)""")
 
@@ -54,24 +58,67 @@ def log(post_id, nivel, msg):
     except Exception:
         pass
 
-# ---------- Processamento de Imagem ----------
-def preparar(path, w, h, template_path=None):
-    """Redimensiona a imagem base e aplica o template por cima, se houver."""
-    im = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
-    # Ajusta a imagem de conteúdo para preencher o formato
-    im = ImageOps.fit(im, (w, h), Image.LANCZOS)
+# ---------- Processamento de Imagem (O "Editor") ----------
+def criar_arte(base_path, template_path, f, config):
+    """Cria a arte final juntando imagem base (com zoom/posição), template e texto."""
+    w, h = f["w"], f["h"]
     
-    if template_path and os.path.exists(template_path):
-        # Carrega o template mantendo a transparência (RGBA)
-        tpl = ImageOps.exif_transpose(Image.open(template_path)).convert("RGBA")
-        # Redimensiona o template para cobrir exatamente o mesmo tamanho
-        tpl = ImageOps.fit(tpl, (w, h), Image.LANCZOS)
-        # Cola o template por cima (0,0) usando ele mesmo como máscara (respeita transparência)
-        im.alpha_composite(tpl)
+    # 1. Prepara o Fundo (Canvas)
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    
+    # 2. Processa a Imagem de Conteúdo com Zoom e Posição
+    if base_path and os.path.exists(base_path):
+        im = ImageOps.exif_transpose(Image.open(base_path)).convert("RGBA")
         
-    out = f"{path.rsplit('.', 1)[0]}_{w}x{h}_final.jpg"
-    # Converte de volta para RGB para salvar como JPG
-    im.convert("RGB").save(out, quality=90)
+        # Calcula o zoom
+        zoom = config.get("zoom", 100) / 100.0
+        nw, nh = int(w * zoom), int(h * zoom)
+        
+        # Redimensiona e recorta para preencher o tamanho
+        im = ImageOps.fit(im, (nw, nh), Image.LANCZOS)
+        
+        # Calcula a posição baseada nas porcentagens (0-100)
+        pos_x_pct = config.get("pos_x", 50)
+        pos_y_pct = config.get("pos_y", 50)
+        
+        # Converte a porcentagem para pixel (centralizando a imagem)
+        offset_x = int((w - nw) * (pos_x_pct / 100.0))
+        offset_y = int((h - nh) * (pos_y_pct / 100.0))
+        
+        canvas.alpha_composite(im, (offset_x, offset_y))
+
+    # 3. Aplica o Template (sempre por cima)
+    if template_path and os.path.exists(template_path):
+        tpl = ImageOps.exif_transpose(Image.open(template_path)).convert("RGBA")
+        tpl = ImageOps.fit(tpl, (w, h), Image.LANCZOS)
+        canvas.alpha_composite(tpl)
+
+    # 4. Adiciona o Texto Livre (por cima de tudo)
+    txt = config.get("texto", "")
+    if txt:
+        draw = ImageDraw.Draw(canvas)
+        # Tenta usar uma fonte padrão do sistema, ou carrega uma genérica
+        try:
+            font = ImageFont.truetype("arial.ttf", int(config.get("txt_size", 50)))
+        except:
+            font = ImageFont.load_default()
+            
+        # Calcula o tamanho do texto para centralizar
+        bbox = draw.textbbox((0, 0), txt, font=font)
+        tw = bbox[2] - bbox[0]
+        
+        # Posição X sempre centralizada, Y baseada no slider (0 a 100)
+        tx = (w - tw) // 2
+        ty = int(h * (config.get("txt_pos_y", 80) / 100.0))
+        
+        # Desenha o texto (com uma sombrinha básica para dar contraste)
+        cor = config.get("txt_cor", "#FFFFFF")
+        draw.text((tx+2, ty+2), txt, font=font, fill="black") # Sombra
+        draw.text((tx, ty), txt, font=font, fill=cor) # Texto real
+
+    # Salva o resultado final
+    out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
+    canvas.convert("RGB").save(out, quality=92)
     return out
 
 # ---------- Publicação ----------
@@ -111,12 +158,19 @@ def publicar(pid):
     p = q("select * from posts where id=?", (pid,))[0]
     q("update posts set status='publicando' where id=?", (pid,))
     ids, erros, fm = {}, [], json.loads(p["fmts"])
+    
+    # Recupera as configurações de layout salvas
+    layout_config = {
+        "pos_x": p["tpl_pos_x"], "pos_y": p["tpl_pos_y"], "zoom": p["tpl_zoom"],
+        "texto": p["txt_livre"], "txt_cor": p["txt_cor"], "txt_size": p["txt_size"], "txt_pos_y": p["txt_pos_y"]
+    }
+    
     try:
         for n in json.loads(p["nets"]):
             try:
                 f = fmt(n, fm[n])
-                # Passa o template para a função de preparo
-                path = preparar(p["img"], f["w"], f["h"], p["template"]) if p["img"] else None
+                # Gera a imagem final já processada com template e texto
+                path = criar_arte(p["img"], p["template"], f, layout_config) if p["img"] or p["template"] else None
                 ids[n] = {"Facebook": pub_facebook, "Instagram": pub_instagram}[n](p["legenda"], path)
                 log(pid, "info", f"{n} publicado: {ids[n]}")
             except Exception as e:
@@ -176,18 +230,33 @@ t1, t2, t3, t4 = st.tabs(["Criar", "Fila", "Ao vivo", "Formatos"])
 def nome_seguro(s):
     return re.sub(r'[\\/:*?"<>|]+', "", s).strip().strip(".") or "sem-titulo"
 
-def mockup(rede, base, template_img, f, cap, conta="sua_conta"):
+def mockup(rede, base, template_img, f, cap, config, conta="sua_conta"):
     texto = html.escape(cap) or "<span style='opacity:.5'>A legenda aparece aqui…</span>"
     
     def foto():
-        if base:
-            # Simula a mesclagem para o preview em miniatura
-            w_prev, h_prev = f["w"] // 3, f["h"] // 3
-            img_prev = ImageOps.fit(base, (w_prev, h_prev), Image.LANCZOS).convert("RGBA")
-            if template_img:
-                tpl_prev = ImageOps.fit(template_img, (w_prev, h_prev), Image.LANCZOS).convert("RGBA")
-                img_prev.alpha_composite(tpl_prev)
-            st.image(img_prev.convert("RGB"))
+        if base or template_img:
+            # Gera a prévia usando a mesma função do processamento
+            # Para não pesar, salvamos em um arquivo temporário e lemos
+            temp_path = f"uploads/temp_preview_{rede}.jpg"
+            w_prev, h_prev = f["w"] // 3, f["h"] // 3 # Resolução menor para o preview
+            # Força o formato para o preview
+            f_prev = {"w": w_prev, "h": h_prev}
+            
+            # Precisamos salvar a base temporariamente para a função ler
+            base_path = "uploads/temp_base.png"
+            tpl_path = "uploads/temp_tpl.png"
+            if base: base.save(base_path)
+            if template_img: template_img.save(tpl_path)
+            
+            # Gera o preview
+            preview_arte = criar_arte(base_path if base else None, 
+                                      tpl_path if template_img else None, 
+                                      f_prev, config)
+            st.image(preview_arte)
+            
+            # Limpa os temporários
+            for p in [base_path, tpl_path, preview_arte]:
+                if os.path.exists(p): os.remove(p)
         else:
             st.info("Sem imagem")
             
@@ -209,22 +278,37 @@ with t1:
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
     
+    # Variáveis para guardar as configurações de layout
+    config_layout = {}
+    
     with esq:
         titulo = st.text_input("Título do post", help="Usado como nome da pasta ao salvar offline.")
         nets = st.multiselect("Redes", REDES, default=["Instagram"])
         
         up = st.file_uploader("Imagem de Conteúdo (Fundo)", type=["jpg", "jpeg", "png", "webp"])
         
-        # --- NOVA FUNCIONALIDADE: Aplique Modelo ---
         aplicar_template = st.toggle("🎨 Aplique Modelo (Máscara/Template)")
         up_template = None
-        if aplicar_template:
-            up_template = st.file_uploader("Envie o Template (PNG com transparência)", type=["png", "webp"], 
-                                           help="O template ficará na frente da imagem de conteúdo.")
-        # -------------------------------------------
         
+        if aplicar_template:
+            up_template = st.file_uploader("Envie o Template (PNG com transparência)", type=["png", "webp"])
+            
+            st.markdown("**Ajuste a Imagem de Fundo:**")
+            c1, c2, c3 = st.columns(3)
+            config_layout["pos_x"] = c1.slider("Posição X", 0, 100, 50, help="0 = Esquerda, 100 = Direita")
+            config_layout["pos_y"] = c2.slider("Posição Y", 0, 100, 50, help="0 = Topo, 100 = Base")
+            config_layout["zoom"] = c3.slider("Zoom", 100, 300, 100, step=10, help="Aumenta a imagem")
+            
+            st.markdown("**Adicione Texto Livre (opcional):**")
+            config_layout["texto"] = st.text_input("Texto na imagem", "")
+            if config_layout["texto"]:
+                ct1, ct2, ct3 = st.columns(3)
+                config_layout["txt_size"] = ct1.slider("Tamanho da fonte", 10, 200, 50)
+                config_layout["txt_cor"] = ct2.color_picker("Cor do texto", "#FFFFFF")
+                config_layout["txt_pos_y"] = ct3.slider("Posição Vertical", 0, 100, 80)
+
         fm = {n: st.selectbox(f"Formato · {n}", [f["nome"] for f in formatos() if f["rede"] == n], key="f" + n) for n in nets}
-        cap = st.text_area("Legenda", height=160)
+        cap = st.text_area("Legenda (texto do post)", height=160)
         for n in nets:
             lim = fmt(n, fm[n])["limite"]
             (st.error if len(cap) > lim else st.caption)(f"{n}: {len(cap)}/{lim}")
@@ -245,8 +329,6 @@ with t1:
 
     with dire:
         st.markdown("##### Pré-visualização")
-        if base:
-            st.caption(f"Imagem original: {base.width}×{base.height} px")
         for aba, rede in zip(st.tabs(["Instagram", "Facebook"]), ["Instagram", "Facebook"]):
             with aba:
                 f = fmt(rede, fm[rede]) if rede in fm else next((x for x in formatos() if x["rede"] == rede), None)
@@ -255,7 +337,7 @@ with t1:
                     continue
                 if rede not in nets:
                     st.caption("Rede não selecionada: apenas visualização.")
-                mockup(rede, base, template_img, f, cap)
+                mockup(rede, base, template_img, f, cap, config_layout)
 
     def validar(exigir_titulo=False):
         if exigir_titulo and not titulo.strip():
@@ -278,49 +360,48 @@ with t1:
             tpl_path = f"uploads/{uuid.uuid4().hex}_tpl_{nome_seguro(up_template.name)}"
             open(tpl_path, "wb").write(up_template.getvalue())
             
-        q("insert into posts(legenda, img, template, nets, fmts, quando, status) values(?,?,?,?,?,?,?)",
-          (cap, path, tpl_path, json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
+        q("""insert into posts(legenda, img, template, tpl_pos_x, tpl_pos_y, tpl_zoom, 
+             txt_livre, txt_cor, txt_size, txt_pos_y, nets, fmts, quando, status) 
+             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (cap, path, tpl_path, 
+           config_layout.get("pos_x", 50), config_layout.get("pos_y", 50), config_layout.get("zoom", 100),
+           config_layout.get("texto", ""), config_layout.get("txt_cor", "#FFFFFF"), config_layout.get("txt_size", 50), config_layout.get("txt_pos_y", 80),
+           json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
         return q("select max(id) as i from posts")[0]["i"]
 
     if agendar:
         erro = validar()
-        if erro:
-            st.error(erro)
+        if erro: st.error(erro)
         else:
             criar_post(dt.datetime.combine(d, h), "agendado")
             st.success("Agendado! Acompanhe na aba Fila.")
 
     if enviar:
         erro = validar()
-        if erro:
-            st.error(erro)
+        if erro: st.error(erro)
         else:
             pid = criar_post(dt.datetime.now(), "publicando")
             with st.spinner("Publicando…"):
                 publicar(pid)
             r = q("select status, erro from posts where id=?", (pid,))[0]
-            if r["status"] == "publicado":
-                st.success("Publicado!")
-            else:
-                st.error(r["erro"] or "Falha ao publicar.")
+            if r["status"] == "publicado": st.success("Publicado!")
+            else: st.error(r["erro"] or "Falha ao publicar.")
 
     if salvar:
         erro = validar(True)
-        if erro:
-            st.error(erro)
+        if erro: st.error(erro)
         else:
             pastas = []
             for n in nets:
                 f = fmt(n, fm[n])
                 pasta = os.path.join(SALVOS, n, d.isoformat(), nome_seguro(titulo))
                 os.makedirs(pasta, exist_ok=True)
-                if base:
-                    # Salva offline também com o template aplicado
-                    img_final = ImageOps.fit(base, (f["w"], f["h"]), Image.LANCZOS).convert("RGBA")
-                    if template_img:
-                        tpl_final = ImageOps.fit(template_img, (f["w"], f["h"]), Image.LANCZOS).convert("RGBA")
-                        img_final.alpha_composite(tpl_final)
-                    img_final.convert("RGB").save(os.path.join(pasta, "imagem.jpg"), quality=92)
+                if base or template_img:
+                    # Salva offline com as mesmas regras de layout
+                    img_final_path = criar_arte(path if up else None, tpl_path if up_template else None, f, config_layout)
+                    # Move a imagem gerada para a pasta final
+                    if os.path.exists(img_final_path):
+                        os.replace(img_final_path, os.path.join(pasta, "imagem.jpg"))
                 open(os.path.join(pasta, "legenda.txt"), "w", encoding="utf-8").write(cap)
                 pastas.append(os.path.abspath(pasta))
             st.success("Post salvo em:\n\n" + "\n\n".join(f"`{p}`" for p in pastas))
@@ -343,25 +424,20 @@ with t2:
                     q("delete from posts where id=?", (i,)); st.rerun()
             else:
                 st.write(p["legenda"])
-                if p["erro"]:
-                    st.error(p["erro"])
+                if p["erro"]: st.error(p["erro"])
                 if st.button("Excluir", key=f"x{i}"):
                     q("delete from posts where id=?", (i,)); st.rerun()
 
 @st.fragment(run_every=30)
 def ao_vivo():
     posts = q("select * from posts where status in ('publicado','parcial') order by quando desc")
-    if not posts:
-        st.info("As métricas aparecem aqui depois da primeira publicação.")
+    if not posts: st.info("As métricas aparecem aqui depois da primeira publicação.")
     for p in posts:
         st.markdown(f"**{p['legenda'][:60] or '(sem legenda)'}**")
         for rede, v in metricas(p).items():
-            if rede == "erro":
-                st.caption(f"Não foi possível ler métricas: {v}")
-            elif rede == "aviso":
-                st.caption(v)
-            else:
-                st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
+            if rede == "erro": st.caption(f"Não foi possível ler métricas: {v}")
+            elif rede == "aviso": st.caption(v)
+            else: st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
 
 with t3:
     st.caption("Atualiza sozinho a cada 30 segundos.")
