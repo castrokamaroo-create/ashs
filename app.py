@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Editor de Template (Posição da imagem e Texto Livre)
+# Versão com Movimentação Livre da Imagem (X e Y)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -41,7 +41,6 @@ def q(sql, args=()):
         c.row_factory = sqlite3.Row
         return c.execute(sql, args).fetchall()
 
-# Novas colunas na tabela para salvar as configurações do template
 q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
      tpl_pos_x integer default 50, tpl_pos_y integer default 50, tpl_zoom integer default 100,
      txt_livre text default '', txt_cor text default '#FFFFFF', txt_size integer default 50, txt_pos_y integer default 80,
@@ -58,65 +57,56 @@ def log(post_id, nivel, msg):
     except Exception:
         pass
 
-# ---------- Processamento de Imagem (O "Editor") ----------
+# ---------- Processamento de Imagem ----------
 def criar_arte(base_path, template_path, f, config):
-    """Cria a arte final juntando imagem base (com zoom/posição), template e texto."""
+    """Cria a arte final com movimentação livre."""
     w, h = f["w"], f["h"]
-    
-    # 1. Prepara o Fundo (Canvas)
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     
-    # 2. Processa a Imagem de Conteúdo com Zoom e Posição
     if base_path and os.path.exists(base_path):
         im = ImageOps.exif_transpose(Image.open(base_path)).convert("RGBA")
         
-        # Calcula o zoom
+        # O Zoom agora permite de 10% (minúsculo) até 500% (gigante)
         zoom = config.get("zoom", 100) / 100.0
         nw, nh = int(w * zoom), int(h * zoom)
         
-        # Redimensiona e recorta para preencher o tamanho
+        # Fit apenas para não distorcer a imagem original
         im = ImageOps.fit(im, (nw, nh), Image.LANCZOS)
         
-        # Calcula a posição baseada nas porcentagens (0-100)
-        pos_x_pct = config.get("pos_x", 50)
-        pos_y_pct = config.get("pos_y", 50)
+        # Posições de -100% a 200% (permite esconder partes da imagem no limite)
+        pos_x = config.get("pos_x", 50)
+        pos_y = config.get("pos_y", 50)
         
-        # Converte a porcentagem para pixel (centralizando a imagem)
-        offset_x = int((w - nw) * (pos_x_pct / 100.0))
-        offset_y = int((h - nh) * (pos_y_pct / 100.0))
+        # O cálculo permite que a imagem saia pelas bordas
+        offset_x = int((w - nw) * (pos_x / 100.0))
+        offset_y = int((h - nh) * (pos_y / 100.0))
         
+        # Ao colar no canvas, o que passar das bordas é automaticamente cortado
         canvas.alpha_composite(im, (offset_x, offset_y))
 
-    # 3. Aplica o Template (sempre por cima)
     if template_path and os.path.exists(template_path):
         tpl = ImageOps.exif_transpose(Image.open(template_path)).convert("RGBA")
         tpl = ImageOps.fit(tpl, (w, h), Image.LANCZOS)
         canvas.alpha_composite(tpl)
 
-    # 4. Adiciona o Texto Livre (por cima de tudo)
     txt = config.get("texto", "")
     if txt:
         draw = ImageDraw.Draw(canvas)
-        # Tenta usar uma fonte padrão do sistema, ou carrega uma genérica
         try:
             font = ImageFont.truetype("arial.ttf", int(config.get("txt_size", 50)))
         except:
             font = ImageFont.load_default()
             
-        # Calcula o tamanho do texto para centralizar
         bbox = draw.textbbox((0, 0), txt, font=font)
         tw = bbox[2] - bbox[0]
         
-        # Posição X sempre centralizada, Y baseada no slider (0 a 100)
         tx = (w - tw) // 2
         ty = int(h * (config.get("txt_pos_y", 80) / 100.0))
         
-        # Desenha o texto (com uma sombrinha básica para dar contraste)
         cor = config.get("txt_cor", "#FFFFFF")
-        draw.text((tx+2, ty+2), txt, font=font, fill="black") # Sombra
-        draw.text((tx, ty), txt, font=font, fill=cor) # Texto real
+        draw.text((tx+2, ty+2), txt, font=font, fill="black")
+        draw.text((tx, ty), txt, font=font, fill=cor)
 
-    # Salva o resultado final
     out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
     canvas.convert("RGB").save(out, quality=92)
     return out
@@ -159,7 +149,6 @@ def publicar(pid):
     q("update posts set status='publicando' where id=?", (pid,))
     ids, erros, fm = {}, [], json.loads(p["fmts"])
     
-    # Recupera as configurações de layout salvas
     layout_config = {
         "pos_x": p["tpl_pos_x"], "pos_y": p["tpl_pos_y"], "zoom": p["tpl_zoom"],
         "texto": p["txt_livre"], "txt_cor": p["txt_cor"], "txt_size": p["txt_size"], "txt_pos_y": p["txt_pos_y"]
@@ -169,7 +158,6 @@ def publicar(pid):
         for n in json.loads(p["nets"]):
             try:
                 f = fmt(n, fm[n])
-                # Gera a imagem final já processada com template e texto
                 path = criar_arte(p["img"], p["template"], f, layout_config) if p["img"] or p["template"] else None
                 ids[n] = {"Facebook": pub_facebook, "Instagram": pub_instagram}[n](p["legenda"], path)
                 log(pid, "info", f"{n} publicado: {ids[n]}")
@@ -235,26 +223,20 @@ def mockup(rede, base, template_img, f, cap, config, conta="sua_conta"):
     
     def foto():
         if base or template_img:
-            # Gera a prévia usando a mesma função do processamento
-            # Para não pesar, salvamos em um arquivo temporário e lemos
             temp_path = f"uploads/temp_preview_{rede}.jpg"
-            w_prev, h_prev = f["w"] // 3, f["h"] // 3 # Resolução menor para o preview
-            # Força o formato para o preview
+            w_prev, h_prev = f["w"] // 3, f["h"] // 3
             f_prev = {"w": w_prev, "h": h_prev}
             
-            # Precisamos salvar a base temporariamente para a função ler
             base_path = "uploads/temp_base.png"
             tpl_path = "uploads/temp_tpl.png"
             if base: base.save(base_path)
             if template_img: template_img.save(tpl_path)
             
-            # Gera o preview
             preview_arte = criar_arte(base_path if base else None, 
                                       tpl_path if template_img else None, 
                                       f_prev, config)
             st.image(preview_arte)
             
-            # Limpa os temporários
             for p in [base_path, tpl_path, preview_arte]:
                 if os.path.exists(p): os.remove(p)
         else:
@@ -278,8 +260,7 @@ with t1:
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
     
-    # Variáveis para guardar as configurações de layout
-    config_layout = {}
+    config_layout = {"pos_x": 50, "pos_y": 50, "zoom": 100, "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_y": 80}
     
     with esq:
         titulo = st.text_input("Título do post", help="Usado como nome da pasta ao salvar offline.")
@@ -294,10 +275,10 @@ with t1:
             up_template = st.file_uploader("Envie o Template (PNG com transparência)", type=["png", "webp"])
             
             st.markdown("**Ajuste a Imagem de Fundo:**")
-            c1, c2, c3 = st.columns(3)
-            config_layout["pos_x"] = c1.slider("Posição X", 0, 100, 50, help="0 = Esquerda, 100 = Direita")
-            config_layout["pos_y"] = c2.slider("Posição Y", 0, 100, 50, help="0 = Topo, 100 = Base")
-            config_layout["zoom"] = c3.slider("Zoom", 100, 300, 100, step=10, help="Aumenta a imagem")
+            # Sliders agora vão de -150 a 250 (permite jogar a imagem totalmente pra fora)
+            config_layout["pos_x"] = st.slider("Posição X (Esquerda/Direita)", -150, 250, 50)
+            config_layout["pos_y"] = st.slider("Posição Y (Cima/Baixo)", -150, 250, 50)
+            config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 400, 100, step=5)
             
             st.markdown("**Adicione Texto Livre (opcional):**")
             config_layout["texto"] = st.text_input("Texto na imagem", "")
@@ -323,7 +304,6 @@ with t1:
         enviar = b2.button("Enviar", use_container_width=True)
         salvar = b3.button("Salvar post", use_container_width=True)
 
-    # Processa as imagens para a memória (para o preview)
     base = ImageOps.exif_transpose(Image.open(up)).convert("RGBA") if up else None
     template_img = ImageOps.exif_transpose(Image.open(up_template)).convert("RGBA") if up_template else None
 
@@ -397,9 +377,7 @@ with t1:
                 pasta = os.path.join(SALVOS, n, d.isoformat(), nome_seguro(titulo))
                 os.makedirs(pasta, exist_ok=True)
                 if base or template_img:
-                    # Salva offline com as mesmas regras de layout
                     img_final_path = criar_arte(path if up else None, tpl_path if up_template else None, f, config_layout)
-                    # Move a imagem gerada para a pasta final
                     if os.path.exists(img_final_path):
                         os.replace(img_final_path, os.path.join(pasta, "imagem.jpg"))
                 open(os.path.join(pasta, "legenda.txt"), "w", encoding="utf-8").write(cap)
@@ -421,12 +399,12 @@ with t2:
                 if b.button("Publicar agora", key=f"p{i}"):
                     publicar(i); st.rerun()
                 if c.button("Excluir", key=f"x{i}"):
-                    q("delete from posts where id=?", (i,)); st.rerun()
+                    q("delete posts where id=?", (i,)); st.rerun()
             else:
                 st.write(p["legenda"])
                 if p["erro"]: st.error(p["erro"])
                 if st.button("Excluir", key=f"x{i}"):
-                    q("delete from posts where id=?", (i,)); st.rerun()
+                    q("delete posts where id=?", (i,)); st.rerun()
 
 @st.fragment(run_every=30)
 def ao_vivo():
