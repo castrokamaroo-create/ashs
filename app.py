@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Editor de Texto Avançado (Posição, Alinhamento, Negrito, Itálico, Sombra, Fontes)
+# Versão com Correção de Tamanho de Fonte e Google Fonts
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -8,6 +8,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 import io
 import zipfile
+from urllib.request import urlopen
+from io import BytesIO
 
 load_dotenv()
 G = f"https://graph.facebook.com/{os.getenv('GRAPH_VERSION', 'v23.0')}"
@@ -18,6 +20,33 @@ SALVOS = os.getenv("PASTA_SALVOS", "salvos")
 ICON = {"agendado": "⏰", "publicando": "⏳", "publicado": "✅", "parcial": "⚠️", "erro": "❌"}
 os.makedirs("uploads", exist_ok=True)
 os.makedirs(SALVOS, exist_ok=True)
+
+# ---------- Cache de Fontes ----------
+@st.cache_resource
+def baixar_fontes():
+    """Baixa as fontes do Google Fonts e retorna um dicionário de caminhos."""
+    fontes = {
+        "Roboto": "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth,wght%5D.ttf",
+        "Oswald": "https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf",
+        "Lato": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf",
+        "Montserrat": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+        "Open Sans": "https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth,wght%5D.ttf",
+    }
+    caminhos = {}
+    for nome, url in fontes.items():
+        try:
+            resp = requests.get(url, timeout=10)
+            if resp.status_code == 200 and len(resp.content) > 1000:
+                # Salva em um arquivo temporário para o PIL ler
+                path = f"uploads/font_{nome.replace(' ', '_')}.ttf"
+                with open(path, "wb") as f:
+                    f.write(resp.content)
+                caminhos[nome] = path
+        except Exception:
+            pass
+    return caminhos
+
+fontes_baixadas = baixar_fontes()
 
 # ---------- Formatos ----------
 PADRAO = [
@@ -93,30 +122,40 @@ def criar_arte(base_path, template_path, f, config):
     if txt:
         draw = ImageDraw.Draw(canvas)
         
-        # Carrega Fonte
+        # Carrega Fonte (CORREÇÃO: Tratamento robusto para fontes do Google e do sistema)
         font_name = config.get("txt_fonte", "arial")
-        if font_name == "arial": f_name = "arial.ttf"
-        elif font_name == "courier": f_name = "cour.ttf"
-        elif font_name == "times": f_name = "times.ttf"
-        else: f_name = "arial.ttf"
+        font_size = int(config.get("txt_size", 50))
+        font_path = None
         
+        # Verifica se a fonte escolhida é uma das do Google
+        if font_name in fontes_baixadas:
+            font_path = fontes_baixadas[font_name]
+        else:
+            # Tenta fontes do sistema
+            if font_name == "arial": font_path = "arial.ttf"
+            elif font_name == "courier": font_path = "cour.ttf"
+            elif font_name == "times": font_path = "times.ttf"
+        
+        # Carrega a fonte com o tamanho correto. Se falhar, usa o default COM tamanho.
         try:
-            font = ImageFont.truetype(f_name, int(config.get("txt_size", 50)))
-            font_bold = ImageFont.truetype(f_name.replace(".ttf", "bd.ttf"), int(config.get("txt_size", 50)))
-        except:
-            font = ImageFont.load_default()
-            font_bold = font
+            if font_path and os.path.exists(font_path):
+                font = ImageFont.truetype(font_path, font_size)
+            else:
+                # Fallback: tenta carregar do sistema ou usa default com tamanho explícito
+                font = ImageFont.truetype("arial.ttf", font_size)
+        except Exception:
+            # CORREÇÃO CRÍTICA: load_default(size) garante que o tamanho seja respeitado
+            font = ImageFont.load_default(size=font_size)
             
-        # Aplica formatação básica
-        is_bold = config.get("txt_bold", 0)
-        is_italic = config.get("txt_italic", 0)
-        is_underline = config.get("txt_underline", 0)
+        # Se for negrito, tenta carregar a versão Bold (apenas para fontes do sistema)
+        if config.get("txt_bold", 0):
+            try:
+                bold_path = font_path.replace(".ttf", "bd.ttf") if font_path else "arialbd.ttf"
+                font = ImageFont.truetype(bold_path, font_size)
+            except:
+                pass # Mantém a fonte normal se não achar a bold
         
-        # Se for itálico, simulamos inclinando o texto levemente (não ideal, mas funciona na biblioteca padrão)
-        # Para simplificar, vamos usar a fonte normal e desenhar com a formatação
-        final_font = font_bold if is_bold else font
-        
-        bbox = draw.textbbox((0, 0), txt, font=final_font)
+        bbox = draw.textbbox((0, 0), txt, font=font)
         tw = bbox[2] - bbox[0]
         
         # Posição X baseada no alinhamento (Left, Center, Right)
@@ -124,11 +163,11 @@ def criar_arte(base_path, template_path, f, config):
         pos_x = config.get("txt_pos_x", 0)
         
         if align == "left":
-            tx = (w // 2) - (tw // 2) + pos_x - (tw // 2) # Alinha a esquerda
+            tx = (w // 2) - (tw // 2) + pos_x - (tw // 2)
         elif align == "right":
-            tx = (w // 2) - (tw // 2) + pos_x + (tw // 2) # Alinha a direita
+            tx = (w // 2) - (tw // 2) + pos_x + (tw // 2)
         else:
-            tx = (w // 2) - (tw // 2) + pos_x # Centralizado
+            tx = (w // 2) - (tw // 2) + pos_x
             
         ty = int(h * (config.get("txt_pos_y", 50) / 100.0)) + config.get("txt_pos_y_px", 0)
         
@@ -139,17 +178,16 @@ def criar_arte(base_path, template_path, f, config):
         if config.get("txt_sombra", 1):
             s_cor_hex = config.get("txt_sombra_cor", "#000000")
             s_alfa = config.get("txt_sombra_alfa", 255)
-            # Converte HEX para RGB e adiciona alfa
             s_rgb = tuple(int(s_cor_hex.lstrip('#')[i:i+2], 16) for i in (0, 2, 4))
             s_cor = s_rgb + (s_alfa,)
-            draw.text((tx+2, ty+2), txt, font=final_font, fill=s_cor)
+            draw.text((tx+2, ty+2), txt, font=font, fill=s_cor)
         
         # Desenha Texto Principal
-        draw.text((tx, ty), txt, font=final_font, fill=cor)
+        draw.text((tx, ty), txt, font=font, fill=cor)
         
         # Desenha Sublinhado
-        if is_underline:
-            draw.line([(tx, ty + int(config.get("txt_size", 50))), (tx + tw, ty + int(config.get("txt_size", 50)))], fill=cor, width=2)
+        if config.get("txt_underline", 0):
+            draw.line([(tx, ty + font_size), (tx + tw, ty + font_size)], fill=cor, width=2)
 
     out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
     canvas.convert("RGB").save(out, quality=92)
@@ -336,10 +374,14 @@ with t1:
             st.markdown("**Adicione Texto Livre (opcional):**")
             config_layout["texto"] = st.text_input("Texto na imagem", "")
             if config_layout["texto"]:
+                # Lista de fontes (Sistema + Google)
+                opcoes_fontes = ["arial", "courier", "times"] + list(fontes_baixadas.keys())
+                
                 # Linha 1: Fonte, Tamanho, Alinhamento
                 c1, c2, c3 = st.columns(3)
-                config_layout["txt_fonte"] = c1.selectbox("Fonte", ["arial", "courier", "times"], format_func=lambda x: x.capitalize())
-                config_layout["txt_size"] = c2.slider("Tamanho", 10, 300, 50)
+                config_layout["txt_fonte"] = c1.selectbox("Fonte", opcoes_fontes, format_func=lambda x: x.capitalize())
+                # CORREÇÃO: Aumentado o limite máximo do slider para 500
+                config_layout["txt_size"] = c2.slider("Tamanho (px)", 10, 500, 50)
                 config_layout["txt_align"] = c3.selectbox("Alinhamento", ["center", "left", "right"], format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x])
                 
                 # Linha 2: Posição X e Y
