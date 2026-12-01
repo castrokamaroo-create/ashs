@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com favicon de café e todas as atualizações anteriores
+# Versão com favicon de café e rodapé
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -205,11 +205,9 @@ def metricas(p):
     return m
 
 # ---------- Interface ----------
-# AQUI ESTÁ A ALTERAÇÃO DO FAVICON PARA O CAFÉ
 st.set_page_config("Gerenciador de redes", "☕", layout="wide")
 
 st.markdown("<h1 style='display:flex; align-items:center; gap:10px;'><img src='https://em-content.zobj.net/source/apple/391/hot-beverage_2615.png' width='40'> Gerenciador de redes</h1>", unsafe_allow_html=True)
-
 st.info("🫯 Em desenvolvimento...")
 
 t1, t2, t3, t4 = st.tabs(["🫆 Criar", "🔔 Fila", "✨ Ao vivo", "📍 Formatos"])
@@ -434,3 +432,12 @@ with t4:
                 st.stop()
         json.dump(registros, open("formatos.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         st.success("Salvo.")
+
+# ---------- Rodapé ----------
+st.markdown("---")
+st.markdown(
+    "<div style='text-align: center; color: gray; font-size: 14px; padding-bottom: 20px;'>"
+    "> Criador por ☕ castro, kamaroo_"
+    "</div>", 
+    unsafe_allow_html=True
+)
