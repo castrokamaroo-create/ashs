@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Pré-visualização "Sticky" (acompanha a rolagem)
+# Versão com Pré-visualização Fixa na Rolagem (Corrigida)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -322,14 +322,22 @@ def mockup(rede, base, template_img, f, cap, config, conta="sua_conta"):
     st.caption(f"Formato: {f['nome']} · {f['w']}×{f['h']} px")
 
 with t1:
-    # INJEÇÃO DE CSS PARA FIXAR A COLUNA DIREITA
+    # CSS ATUALIZADO: Garante o sticky e permite rolagem interna se a tela for pequena
     st.markdown("""
         <style>
             div[data-testid="column"]:nth-of-type(2) {
-                position: sticky;
-                top: 2rem; /* Distância do topo ao rolar */
-                align-self: flex-start;
-                z-index: 99;
+                position: -webkit-sticky !important;
+                position: sticky !important;
+                top: 2rem !important; 
+                align-self: flex-start !important;
+                z-index: 99 !important;
+                /* Caso o preview seja maior que a tela, permite rolar dentro dele mesmo */
+                max-height: calc(100vh - 4rem) !important;
+                overflow-y: auto !important; 
+            }
+            /* Esconde a barra de rolagem feia do preview */
+            div[data-testid="column"]:nth-of-type(2)::-webkit-scrollbar {
+                display: none;
             }
         </style>
     """, unsafe_allow_html=True)
@@ -366,52 +374,53 @@ with t1:
             # --- TÍTULO ---
             st.markdown("**Título**")
             config_layout["titulo_txt"] = st.text_area("Título (Enter para quebrar)", value=config_layout.get("titulo_txt", ""), height=70)
-            if config_layout["titulo_txt"]:
-                c1, c2, c3 = st.columns(3)
-                config_layout["titulo_fonte"] = c1.selectbox("Fonte", OPCOES_FONTES, index=OPCOES_FONTES.index(config_layout.get("titulo_fonte", "arial")), key="tf")
-                config_layout["titulo_size"] = c2.number_input("Tamanho (px)", value=config_layout.get("titulo_size", 80), step=5, key="ts")
-                config_layout["titulo_align"] = c3.selectbox("Alinhamento", ["center", "left", "right"], index=["center", "left", "right"].index(config_layout.get("titulo_align", "center")), format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x], key="ta")
-                
-                c4, c5 = st.columns(2)
-                config_layout["titulo_pos_x"] = c4.number_input("Posição X", value=config_layout.get("titulo_pos_x", 0), step=10, key="tpx")
-                config_layout["titulo_pos_y"] = c5.slider("Posição Y (%)", 0, 100, config_layout.get("titulo_pos_y", 30), key="tpy")
-                
-                ct1, ct2, ct3, ct4 = st.columns(4)
-                config_layout["titulo_bold"] = ct1.checkbox("Negrito", value=bool(config_layout.get("titulo_bold", 1)), key="tb")
-                config_layout["titulo_italic"] = ct2.checkbox("Itálico", value=bool(config_layout.get("titulo_italic", 0)), key="ti")
-                config_layout["titulo_underline"] = ct3.checkbox("Sublinhado", value=bool(config_layout.get("titulo_underline", 0)), key="tu")
-                config_layout["titulo_cor"] = ct4.color_picker("Cor", config_layout.get("titulo_cor", "#FFFFFF"), key="tc")
-                
-                config_layout["titulo_sombra"] = st.checkbox("Sombra no Título", value=bool(config_layout.get("titulo_sombra", 1)), key="tsom")
-                if config_layout["titulo_sombra"]:
-                    cts1, cts2 = st.columns(2)
-                    config_layout["titulo_sombra_cor"] = cts1.color_picker("Cor Sombra", config_layout.get("titulo_sombra_cor", "#000000"), key="tsc")
-                    config_layout["titulo_sombra_alfa"] = cts2.slider("Intensidade", 0, 255, config_layout.get("titulo_sombra_alfa", 255), key="tsa")
+            
+            # Os controles aparecem SEMPRE (não depende de ter texto)
+            c1, c2, c3 = st.columns(3)
+            config_layout["titulo_fonte"] = c1.selectbox("Fonte", OPCOES_FONTES, index=OPCOES_FONTES.index(config_layout.get("titulo_fonte", "arial")), key="tf")
+            config_layout["titulo_size"] = c2.number_input("Tamanho (px)", value=config_layout.get("titulo_size", 80), step=5, key="ts")
+            config_layout["titulo_align"] = c3.selectbox("Alinhamento", ["center", "left", "right"], index=["center", "left", "right"].index(config_layout.get("titulo_align", "center")), format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x], key="ta")
+            
+            c4, c5 = st.columns(2)
+            config_layout["titulo_pos_x"] = c4.number_input("Posição X", value=config_layout.get("titulo_pos_x", 0), step=10, key="tpx")
+            config_layout["titulo_pos_y"] = c5.slider("Posição Y (%)", 0, 100, config_layout.get("titulo_pos_y", 30), key="tpy")
+            
+            ct1, ct2, ct3, ct4 = st.columns(4)
+            config_layout["titulo_bold"] = ct1.checkbox("Negrito", value=bool(config_layout.get("titulo_bold", 1)), key="tb")
+            config_layout["titulo_italic"] = ct2.checkbox("Itálico", value=bool(config_layout.get("titulo_italic", 0)), key="ti")
+            config_layout["titulo_underline"] = ct3.checkbox("Sublinhado", value=bool(config_layout.get("titulo_underline", 0)), key="tu")
+            config_layout["titulo_cor"] = ct4.color_picker("Cor", config_layout.get("titulo_cor", "#FFFFFF"), key="tc")
+            
+            config_layout["titulo_sombra"] = st.checkbox("Sombra no Título", value=bool(config_layout.get("titulo_sombra", 1)), key="tsom")
+            if config_layout["titulo_sombra"]:
+                cts1, cts2 = st.columns(2)
+                config_layout["titulo_sombra_cor"] = cts1.color_picker("Cor Sombra", config_layout.get("titulo_sombra_cor", "#000000"), key="tsc")
+                config_layout["titulo_sombra_alfa"] = cts2.slider("Intensidade", 0, 255, config_layout.get("titulo_sombra_alfa", 255), key="tsa")
 
             # --- CORPO ---
             st.markdown("**Corpo do Texto**")
             config_layout["corpo_txt"] = st.text_area("Corpo (Enter para quebrar)", value=config_layout.get("corpo_txt", ""), height=100)
-            if config_layout["corpo_txt"]:
-                c6, c7, c8 = st.columns(3)
-                config_layout["corpo_fonte"] = c6.selectbox("Fonte", OPCOES_FONTES, index=OPCOES_FONTES.index(config_layout.get("corpo_fonte", "arial")), key="cf")
-                config_layout["corpo_size"] = c7.number_input("Tamanho (px)", value=config_layout.get("corpo_size", 50), step=5, key="cs")
-                config_layout["corpo_align"] = c8.selectbox("Alinhamento", ["center", "left", "right"], index=["center", "left", "right"].index(config_layout.get("corpo_align", "center")), format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x], key="ca")
-                
-                c9, c10 = st.columns(2)
-                config_layout["corpo_pos_x"] = c9.number_input("Posição X", value=config_layout.get("corpo_pos_x", 0), step=10, key="cpx")
-                config_layout["corpo_pos_y"] = c10.slider("Posição Y (%)", 0, 100, config_layout.get("corpo_pos_y", 60), key="cpy")
-                
-                cc1, cc2, cc3, cc4 = st.columns(4)
-                config_layout["corpo_bold"] = cc1.checkbox("Negrito", value=bool(config_layout.get("corpo_bold", 0)), key="cb")
-                config_layout["corpo_italic"] = cc2.checkbox("Itálico", value=bool(config_layout.get("corpo_italic", 0)), key="ci")
-                config_layout["corpo_underline"] = cc3.checkbox("Sublinhado", value=bool(config_layout.get("corpo_underline", 0)), key="cu")
-                config_layout["corpo_cor"] = cc4.color_picker("Cor", config_layout.get("corpo_cor", "#FFFFFF"), key="cc")
-                
-                config_layout["corpo_sombra"] = st.checkbox("Sombra no Corpo", value=bool(config_layout.get("corpo_sombra", 1)), key="csom")
-                if config_layout["corpo_sombra"]:
-                    ccs1, ccs2 = st.columns(2)
-                    config_layout["corpo_sombra_cor"] = ccs1.color_picker("Cor Sombra", config_layout.get("corpo_sombra_cor", "#000000"), key="csc")
-                    config_layout["corpo_sombra_alfa"] = ccs2.slider("Intensidade", 0, 255, config_layout.get("corpo_sombra_alfa", 255), key="csa")
+            
+            c6, c7, c8 = st.columns(3)
+            config_layout["corpo_fonte"] = c6.selectbox("Fonte", OPCOES_FONTES, index=OPCOES_FONTES.index(config_layout.get("corpo_fonte", "arial")), key="cf")
+            config_layout["corpo_size"] = c7.number_input("Tamanho (px)", value=config_layout.get("corpo_size", 50), step=5, key="cs")
+            config_layout["corpo_align"] = c8.selectbox("Alinhamento", ["center", "left", "right"], index=["center", "left", "right"].index(config_layout.get("corpo_align", "center")), format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x], key="ca")
+            
+            c9, c10 = st.columns(2)
+            config_layout["corpo_pos_x"] = c9.number_input("Posição X", value=config_layout.get("corpo_pos_x", 0), step=10, key="cpx")
+            config_layout["corpo_pos_y"] = c10.slider("Posição Y (%)", 0, 100, config_layout.get("corpo_pos_y", 60), key="cpy")
+            
+            cc1, cc2, cc3, cc4 = st.columns(4)
+            config_layout["corpo_bold"] = cc1.checkbox("Negrito", value=bool(config_layout.get("corpo_bold", 0)), key="cb")
+            config_layout["corpo_italic"] = cc2.checkbox("Itálico", value=bool(config_layout.get("corpo_italic", 0)), key="ci")
+            config_layout["corpo_underline"] = cc3.checkbox("Sublinhado", value=bool(config_layout.get("corpo_underline", 0)), key="cu")
+            config_layout["corpo_cor"] = cc4.color_picker("Cor", config_layout.get("corpo_cor", "#FFFFFF"), key="cc")
+            
+            config_layout["corpo_sombra"] = st.checkbox("Sombra no Corpo", value=bool(config_layout.get("corpo_sombra", 1)), key="csom")
+            if config_layout["corpo_sombra"]:
+                ccs1, ccs2 = st.columns(2)
+                config_layout["corpo_sombra_cor"] = ccs1.color_picker("Cor Sombra", config_layout.get("corpo_sombra_cor", "#000000"), key="csc")
+                config_layout["corpo_sombra_alfa"] = ccs2.slider("Intensidade", 0, 255, config_layout.get("corpo_sombra_alfa", 255), key="csa")
 
         fm = {n: st.selectbox(f"Formato · {n}", [f["nome"] for f in formatos() if f["rede"] == n], key="f" + n) for n in nets}
         cap = st.text_area("Legenda (texto do post)", height=160)
@@ -498,89 +507,4 @@ with t1:
                 f_ref = fmt(rede_ref, fm[rede_ref])
                 
                 base_path_zip = "uploads/temp_base_zip.png"
-                tpl_path_zip = "uploads/temp_tpl_zip.png"
-                base.save(base_path_zip)
-                if template_img: template_img.save(tpl_path_zip)
-                
-                img_path = criar_arte(base_path_zip, tpl_path_zip if template_img else None, f_ref, config_layout)
-                
-                with open(img_path, "rb") as f:
-                    img_bytes = f.read()
-                
-                for p in [base_path_zip, tpl_path_zip, img_path]:
-                    if os.path.exists(p): os.remove(p)
-            else:
-                img_bytes = None
-
-            zip_buffer = io.BytesIO()
-            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                if img_bytes:
-                    zip_file.writestr("imagem.jpg", img_bytes)
-                zip_file.writestr("legenda.txt", cap)
-            
-            st.success("Arquivo ZIP pronto para download!")
-            st.download_button(
-                label="📥 Baixar ZIP (Imagem + Legenda)",
-                data=zip_buffer.getvalue(),
-                file_name=f"{nome_seguro(titulo)}.zip",
-                mime="application/zip",
-                use_container_width=True
-            )
-
-with t2:
-    for p in q("select * from posts order by quando"):
-        i = p["id"]
-        with st.expander(f"{ICON[p['status']]} {p['quando'].replace('T', ' ')} · {', '.join(json.loads(p['nets']))}"):
-            if p["img"]:
-                st.image(p["img"], width=160)
-            if p["status"] == "agendado":
-                nc = st.text_area("Legenda", p["legenda"], key=f"c{i}")
-                nd = st.text_input("Data/hora (AAAA-MM-DDTHH:MM)", p["quando"], key=f"d{i}")
-                a, b, c = st.columns(3)
-                if a.button("Salvar", key=f"s{i}"):
-                    q("update posts set legenda=?, quando=? where id=?", (nc, nd, i)); st.rerun()
-                if b.button("Publicar agora", key=f"p{i}"):
-                    publicar(i); st.rerun()
-                if c.button("Excluir", key=f"x{i}"):
-                    q("delete posts where id=?", (i,)); st.rerun()
-            else:
-                st.write(p["legenda"])
-                if p["erro"]: st.error(p["erro"])
-                if st.button("Excluir", key=f"x{i}"):
-                    q("delete posts where id=?", (i,)); st.rerun()
-
-@st.fragment(run_every=30)
-def ao_vivo():
-    posts = q("select * from posts where status in ('publicado','parcial') order by quando desc")
-    if not posts: st.info("As métricas aparecem aqui depois da primeira publicação.")
-    for p in posts:
-        st.markdown(f"**{p['legenda'][:60] or '(sem legenda)'}**")
-        for rede, v in metricas(p).items():
-            if rede == "erro": st.caption(f"Não foi possível ler métricas: {v}")
-            elif rede == "aviso": st.caption(v)
-            else: st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
-
-with t3:
-    st.caption("Atualiza sozinho a cada 30 segundos.")
-    ao_vivo()
-
-with t4:
-    st.caption("Confira as medidas nas páginas oficiais de cada rede e ajuste aqui quando mudarem.")
-    novo = st.data_editor(formatos(), num_rows="dynamic", use_container_width=True)
-    if st.button("Salvar formatos"):
-        registros = novo.to_dict("records") if hasattr(novo, "to_dict") else list(novo)
-        for r in registros:
-            if not all(k in r for k in ("rede", "nome", "w", "h", "limite")):
-                st.error(f"Formato inválido: {r}")
-                st.stop()
-        json.dump(registros, open("formatos.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        st.success("Salvo.")
-
-# ---------- Rodapé ----------
-st.markdown("---")
-st.markdown(
-    "<div style='text-align: center; color: gray; font-size: 14px; padding-bottom: 20px;'>"
-    "> Criador por ☕ castro, kamaroo_"
-    "</div>", 
-    unsafe_allow_html=True
-)
+                tpl_path_zip = "uploads/t
