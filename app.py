@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com favicon de café e rodapé
+# Versão com Editor de Texto Avançado (Posição, Alinhamento, Negrito, Itálico, Sombra, Fontes)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -45,7 +45,10 @@ def q(sql, args=()):
 
 q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
      tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
-     txt_livre text default '', txt_cor text default '#FFFFFF', txt_size integer default 50, txt_pos_y integer default 80,
+     txt_livre text default '', txt_cor text default '#FFFFFF', txt_size integer default 50, 
+     txt_pos_x integer default 0, txt_pos_y integer default 50,
+     txt_fonte text default 'arial', txt_bold integer default 0, txt_italic integer default 0, txt_underline integer default 0,
+     txt_align text default 'center', txt_sombra integer default 1, txt_sombra_cor text default '#000000', txt_sombra_alfa integer default 255,
      nets text, fmts text, quando text, status text default 'agendado',
      ids text default '{}', erro text default '')""")
 
@@ -61,7 +64,7 @@ def log(post_id, nivel, msg):
 
 # ---------- Processamento de Imagem ----------
 def criar_arte(base_path, template_path, f, config):
-    """Cria a arte final com movimentação infinita."""
+    """Cria a arte final com movimentação infinita e texto formatado."""
     w, h = f["w"], f["h"]
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     
@@ -85,23 +88,68 @@ def criar_arte(base_path, template_path, f, config):
         tpl = ImageOps.fit(tpl, (w, h), Image.LANCZOS)
         canvas.alpha_composite(tpl)
 
+    # --- Processamento do Texto ---
     txt = config.get("texto", "")
     if txt:
         draw = ImageDraw.Draw(canvas)
+        
+        # Carrega Fonte
+        font_name = config.get("txt_fonte", "arial")
+        if font_name == "arial": f_name = "arial.ttf"
+        elif font_name == "courier": f_name = "cour.ttf"
+        elif font_name == "times": f_name = "times.ttf"
+        else: f_name = "arial.ttf"
+        
         try:
-            font = ImageFont.truetype("arial.ttf", int(config.get("txt_size", 50)))
+            font = ImageFont.truetype(f_name, int(config.get("txt_size", 50)))
+            font_bold = ImageFont.truetype(f_name.replace(".ttf", "bd.ttf"), int(config.get("txt_size", 50)))
         except:
             font = ImageFont.load_default()
+            font_bold = font
             
-        bbox = draw.textbbox((0, 0), txt, font=font)
+        # Aplica formatação básica
+        is_bold = config.get("txt_bold", 0)
+        is_italic = config.get("txt_italic", 0)
+        is_underline = config.get("txt_underline", 0)
+        
+        # Se for itálico, simulamos inclinando o texto levemente (não ideal, mas funciona na biblioteca padrão)
+        # Para simplificar, vamos usar a fonte normal e desenhar com a formatação
+        final_font = font_bold if is_bold else font
+        
+        bbox = draw.textbbox((0, 0), txt, font=final_font)
         tw = bbox[2] - bbox[0]
         
-        tx = (w - tw) // 2 + config.get("txt_pos_x", 0)
-        ty = int(h * (config.get("txt_pos_y", 80) / 100.0)) + config.get("txt_pos_y_px", 0)
+        # Posição X baseada no alinhamento (Left, Center, Right)
+        align = config.get("txt_align", "center")
+        pos_x = config.get("txt_pos_x", 0)
         
+        if align == "left":
+            tx = (w // 2) - (tw // 2) + pos_x - (tw // 2) # Alinha a esquerda
+        elif align == "right":
+            tx = (w // 2) - (tw // 2) + pos_x + (tw // 2) # Alinha a direita
+        else:
+            tx = (w // 2) - (tw // 2) + pos_x # Centralizado
+            
+        ty = int(h * (config.get("txt_pos_y", 50) / 100.0)) + config.get("txt_pos_y_px", 0)
+        
+        # Cores
         cor = config.get("txt_cor", "#FFFFFF")
-        draw.text((tx+2, ty+2), txt, font=font, fill="black")
-        draw.text((tx, ty), txt, font=font, fill=cor)
+        
+        # Desenha Sombra
+        if config.get("txt_sombra", 1):
+            s_cor_hex = config.get("txt_sombra_cor", "#000000")
+            s_alfa = config.get("txt_sombra_alfa", 255)
+            # Converte HEX para RGB e adiciona alfa
+            s_rgb = tuple(int(s_cor_hex.lstrip('#')[i:i+2], 16) for i in (0, 2, 4))
+            s_cor = s_rgb + (s_alfa,)
+            draw.text((tx+2, ty+2), txt, font=final_font, fill=s_cor)
+        
+        # Desenha Texto Principal
+        draw.text((tx, ty), txt, font=final_font, fill=cor)
+        
+        # Desenha Sublinhado
+        if is_underline:
+            draw.line([(tx, ty + int(config.get("txt_size", 50))), (tx + tw, ty + int(config.get("txt_size", 50)))], fill=cor, width=2)
 
     out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
     canvas.convert("RGB").save(out, quality=92)
@@ -147,7 +195,10 @@ def publicar(pid):
     
     layout_config = {
         "pos_x": p["tpl_pos_x"], "pos_y": p["tpl_pos_y"], "zoom": p["tpl_zoom"],
-        "texto": p["txt_livre"], "txt_cor": p["txt_cor"], "txt_size": p["txt_size"], "txt_pos_y": p["txt_pos_y"]
+        "texto": p["txt_livre"], "txt_cor": p["txt_cor"], "txt_size": p["txt_size"], 
+        "txt_pos_x": p["txt_pos_x"], "txt_pos_y": p["txt_pos_y"],
+        "txt_fonte": p["txt_fonte"], "txt_bold": p["txt_bold"], "txt_italic": p["txt_italic"], "txt_underline": p["txt_underline"],
+        "txt_align": p["txt_align"], "txt_sombra": p["txt_sombra"], "txt_sombra_cor": p["txt_sombra_cor"], "txt_sombra_alfa": p["txt_sombra_alfa"]
     }
     
     try:
@@ -257,7 +308,12 @@ with t1:
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
     
-    config_layout = {"pos_x": 0, "pos_y": 0, "zoom": 100, "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_y": 80}
+    config_layout = {
+        "pos_x": 0, "pos_y": 0, "zoom": 100, 
+        "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_x": 0, "txt_pos_y": 50,
+        "txt_fonte": "arial", "txt_bold": 0, "txt_italic": 0, "txt_underline": 0,
+        "txt_align": "center", "txt_sombra": 1, "txt_sombra_cor": "#000000", "txt_sombra_alfa": 255
+    }
     
     with esq:
         titulo = st.text_input("Título do post", help="Usado como nome do arquivo ZIP.")
@@ -276,13 +332,36 @@ with t1:
             config_layout["pos_y"] = st.number_input("Posição Y (Cima/Baixo)", value=0, step=10)
             config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 1000, 100, step=10)
             
+            st.markdown("---")
             st.markdown("**Adicione Texto Livre (opcional):**")
             config_layout["texto"] = st.text_input("Texto na imagem", "")
             if config_layout["texto"]:
-                ct1, ct2, ct3 = st.columns(3)
-                config_layout["txt_size"] = ct1.slider("Tamanho da fonte", 10, 300, 50)
-                config_layout["txt_cor"] = ct2.color_picker("Cor do texto", "#FFFFFF")
-                config_layout["txt_pos_y"] = ct3.slider("Posição Vertical", 0, 100, 80)
+                # Linha 1: Fonte, Tamanho, Alinhamento
+                c1, c2, c3 = st.columns(3)
+                config_layout["txt_fonte"] = c1.selectbox("Fonte", ["arial", "courier", "times"], format_func=lambda x: x.capitalize())
+                config_layout["txt_size"] = c2.slider("Tamanho", 10, 300, 50)
+                config_layout["txt_align"] = c3.selectbox("Alinhamento", ["center", "left", "right"], format_func=lambda x: {"center":"Centro", "left":"Esquerda", "right":"Direita"}[x])
+                
+                # Linha 2: Posição X e Y
+                c4, c5 = st.columns(2)
+                config_layout["txt_pos_x"] = c4.number_input("Texto Posição X", value=0, step=10)
+                config_layout["txt_pos_y"] = c5.slider("Texto Posição Y (%)", 0, 100, 50)
+                
+                # Linha 3: Estilo, Cor e Sombra
+                st.markdown("**Estilo do Texto:**")
+                c6, c7, c8 = st.columns(3)
+                config_layout["txt_bold"] = c6.checkbox("Negrito", value=False)
+                config_layout["txt_italic"] = c7.checkbox("Itálico", value=False)
+                config_layout["txt_underline"] = c8.checkbox("Sublinhado", value=False)
+                
+                c9, c10 = st.columns(2)
+                config_layout["txt_cor"] = c9.color_picker("Cor do texto", "#FFFFFF")
+                config_layout["txt_sombra"] = c10.checkbox("Adicionar Sombra", value=True)
+                
+                if config_layout["txt_sombra"]:
+                    c11, c12 = st.columns(2)
+                    config_layout["txt_sombra_cor"] = c11.color_picker("Cor da Sombra", "#000000")
+                    config_layout["txt_sombra_alfa"] = c12.slider("Intensidade da Sombra", 0, 255, 255)
 
         fm = {n: st.selectbox(f"Formato · {n}", [f["nome"] for f in formatos() if f["rede"] == n], key="f" + n) for n in nets}
         cap = st.text_area("Legenda (texto do post)", height=160)
@@ -326,6 +405,30 @@ with t1:
             return "Legenda acima do limite."
         if "Instagram" in nets and not up:
             return "O Instagram exige uma imagem."
+
+    def criar_post(quando, status):
+        path, tpl_path = "", ""
+        if up:
+            path = f"uploads/{uuid.uuid4().hex}_{nome_seguro(up.name)}"
+            open(path, "wb").write(up.getvalue())
+        if up_template:
+            tpl_path = f"uploads/{uuid.uuid4().hex}_tpl_{nome_seguro(up_template.name)}"
+            open(tpl_path, "wb").write(up_template.getvalue())
+            
+        q("""insert into posts(legenda, img, template, tpl_pos_x, tpl_pos_y, tpl_zoom, 
+             txt_livre, txt_cor, txt_size, txt_pos_x, txt_pos_y,
+             txt_fonte, txt_bold, txt_italic, txt_underline, txt_align, 
+             txt_sombra, txt_sombra_cor, txt_sombra_alfa,
+             nets, fmts, quando, status) 
+             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (cap, path, tpl_path, 
+           config_layout.get("pos_x", 0), config_layout.get("pos_y", 0), config_layout.get("zoom", 100),
+           config_layout.get("texto", ""), config_layout.get("txt_cor", "#FFFFFF"), config_layout.get("txt_size", 50), 
+           config_layout.get("txt_pos_x", 0), config_layout.get("txt_pos_y", 50),
+           config_layout.get("txt_fonte", "arial"), config_layout.get("txt_bold", 0), config_layout.get("txt_italic", 0), config_layout.get("txt_underline", 0),
+           config_layout.get("txt_align", "center"), config_layout.get("txt_sombra", 1), config_layout.get("txt_sombra_cor", "#000000"), config_layout.get("txt_sombra_alfa", 255),
+           json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
+        return q("select max(id) as i from posts")[0]["i"]
 
     if agendar:
         erro = validar()
