@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão final: Título/Corpo, Estilos funcionais e Código Otimizado contra erros de corte
+# Versão com Pré-visualização "Sticky" (acompanha a rolagem)
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -70,7 +70,6 @@ def q(sql, args=()):
         return c.execute(sql, args).fetchall()
 
 q("""drop table if exists posts""") 
-# Tabela otimizada: Salva as configs de texto em JSON para evitar quebras de linha no código
 q("""create table if not exists posts(
     id integer primary key, legenda text, img text, template text,
     tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
@@ -226,11 +225,9 @@ def publicar(pid):
     q("update posts set status='publicando' where id=?", (pid,))
     ids, erros, fm = {}, [], json.loads(p["fmts"])
     
-    # Reconstrói as configurações de layout a partir do banco
     layout_config = {
         "pos_x": p["tpl_pos_x"], "pos_y": p["tpl_pos_y"], "zoom": p["tpl_zoom"],
     }
-    # Junta as configs do título e do corpo
     layout_config.update(json.loads(p["titulo_json"]))
     layout_config.update(json.loads(p["corpo_json"]))
     
@@ -325,6 +322,18 @@ def mockup(rede, base, template_img, f, cap, config, conta="sua_conta"):
     st.caption(f"Formato: {f['nome']} · {f['w']}×{f['h']} px")
 
 with t1:
+    # INJEÇÃO DE CSS PARA FIXAR A COLUNA DIREITA
+    st.markdown("""
+        <style>
+            div[data-testid="column"]:nth-of-type(2) {
+                position: sticky;
+                top: 2rem; /* Distância do topo ao rolar */
+                align-self: flex-start;
+                z-index: 99;
+            }
+        </style>
+    """, unsafe_allow_html=True)
+
     esq, dire = st.columns(2, gap="large")
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
@@ -450,7 +459,6 @@ with t1:
             tpl_path = f"uploads/{uuid.uuid4().hex}_tpl_{nome_seguro(up_template.name)}"
             open(tpl_path, "wb").write(up_template.getvalue())
             
-        # OTIMIZAÇÃO: Salva as configurações de texto como JSON (evita linhas gigantes no SQL)
         titulo_config = {k.replace("titulo_", ""): v for k, v in config_layout.items() if k.startswith("titulo_")}
         corpo_config = {k.replace("corpo_", ""): v for k, v in config_layout.items() if k.startswith("corpo_")}
         
@@ -512,67 +520,4 @@ with t1:
             
             st.success("Arquivo ZIP pronto para download!")
             st.download_button(
-                label="📥 Baixar ZIP (Imagem + Legenda)",
-                data=zip_buffer.getvalue(),
-                file_name=f"{nome_seguro(titulo)}.zip",
-                mime="application/zip",
-                use_container_width=True
-            )
-
-with t2:
-    for p in q("select * from posts order by quando"):
-        i = p["id"]
-        with st.expander(f"{ICON[p['status']]} {p['quando'].replace('T', ' ')} · {', '.join(json.loads(p['nets']))}"):
-            if p["img"]:
-                st.image(p["img"], width=160)
-            if p["status"] == "agendado":
-                nc = st.text_area("Legenda", p["legenda"], key=f"c{i}")
-                nd = st.text_input("Data/hora (AAAA-MM-DDTHH:MM)", p["quando"], key=f"d{i}")
-                a, b, c = st.columns(3)
-                if a.button("Salvar", key=f"s{i}"):
-                    q("update posts set legenda=?, quando=? where id=?", (nc, nd, i)); st.rerun()
-                if b.button("Publicar agora", key=f"p{i}"):
-                    publicar(i); st.rerun()
-                if c.button("Excluir", key=f"x{i}"):
-                    q("delete posts where id=?", (i,)); st.rerun()
-            else:
-                st.write(p["legenda"])
-                if p["erro"]: st.error(p["erro"])
-                if st.button("Excluir", key=f"x{i}"):
-                    q("delete posts where id=?", (i,)); st.rerun()
-
-@st.fragment(run_every=30)
-def ao_vivo():
-    posts = q("select * from posts where status in ('publicado','parcial') order by quando desc")
-    if not posts: st.info("As métricas aparecem aqui depois da primeira publicação.")
-    for p in posts:
-        st.markdown(f"**{p['legenda'][:60] or '(sem legenda)'}**")
-        for rede, v in metricas(p).items():
-            if rede == "erro": st.caption(f"Não foi possível ler métricas: {v}")
-            elif rede == "aviso": st.caption(v)
-            else: st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
-
-with t3:
-    st.caption("Atualiza sozinho a cada 30 segundos.")
-    ao_vivo()
-
-with t4:
-    st.caption("Confira as medidas nas páginas oficiais de cada rede e ajuste aqui quando mudarem.")
-    novo = st.data_editor(formatos(), num_rows="dynamic", use_container_width=True)
-    if st.button("Salvar formatos"):
-        registros = novo.to_dict("records") if hasattr(novo, "to_dict") else list(novo)
-        for r in registros:
-            if not all(k in r for k in ("rede", "nome", "w", "h", "limite")):
-                st.error(f"Formato inválido: {r}")
-                st.stop()
-        json.dump(registros, open("formatos.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        st.success("Salvo.")
-
-# ---------- Rodapé ----------
-st.markdown("---")
-st.markdown(
-    "<div style='text-align: center; color: gray; font-size: 14px; padding-bottom: 20px;'>"
-    "> Criador por ☕ castro, kamaroo_"
-    "</div>", 
-    unsafe_allow_html=True
-)
+                label="📥 Baixar ZIP (Imagem + Leg
