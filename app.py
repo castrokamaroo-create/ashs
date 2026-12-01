@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Título/Corpo, Correção de Estilos (Negrito/Itálico/Sublinhado) e Tamanho em PX
+# Versão COMPLETA com Título/Corpo, Estilos e PX
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -151,14 +151,10 @@ def desenhar_texto(canvas, config_prefix, config):
             temp_img = Image.new("RGBA", (tw + 20, th + 20), (0,0,0,0))
             temp_draw = ImageDraw.Draw(temp_img)
             
-            # Desenha sombra (com contorno se for negrito)
             if s_cor: temp_draw.text((10, 10), linha, font=font, fill=s_cor, stroke_width=1 if is_bold else 0)
-            # Desenha texto
             temp_draw.text((10, 10), linha, font=font, fill=cor, stroke_width=1 if is_bold else 0)
-            # Desenha sublinhado
             if is_underline: temp_draw.line([(10, 10 + font_size), (10 + tw, 10 + font_size)], fill=cor, width=2)
             
-            # Inclina a imagem (Itálico forçado)
             temp_img = temp_img.transform((temp_img.width, temp_img.height), Image.AFFINE, (1, 0.2, 0, 0, 1, 0), resample=Image.BICUBIC)
             
             if align == "left": tx = (w // 2) - (tw // 2) + pos_x_offset - (tw // 2)
@@ -179,13 +175,8 @@ def desenhar_texto(canvas, config_prefix, config):
                 
             ty = ty_base + (i * espacamento)
             
-            # Sombra (com contorno)
             if s_cor: draw.text((tx+2, ty+2), linha, font=font, fill=s_cor, stroke_width=1 if is_bold else 0)
-            
-            # Texto Principal (com contorno)
             draw.text((tx, ty), linha, font=font, fill=cor, stroke_width=1 if is_bold else 0)
-            
-            # Sublinhado
             if is_underline: draw.line([(tx, ty + font_size), (tx + tw, ty + font_size)], fill=cor, width=2)
 
 # ---------- Processamento de Imagem ----------
@@ -476,4 +467,5 @@ with t1:
            config_layout.get("titulo_txt", ""), config_layout.get("titulo_fonte", "arial"), config_layout.get("titulo_cor", "#FFFFFF"), config_layout.get("titulo_size", 80), 
            config_layout.get("titulo_pos_x", 0), config_layout.get("titulo_pos_y", 30), config_layout.get("titulo_bold", 1), config_layout.get("titulo_italic", 0), config_layout.get("titulo_underline", 0),
            config_layout.get("titulo_align", "center"), config_layout.get("titulo_sombra", 1), config_layout.get("titulo_sombra_cor", "#000000"), config_layout.get("titulo_sombra_alfa", 255),
-           config_layout.get("corpo_txt", ""), config_layout.get
+           config_layout.get("corpo_txt", ""), config_layout.get("corpo_fonte", "arial"), config_layout.get("corpo_cor", "#FFFFFF"), config_layout.get("corpo_size", 50),
+           config_layout.get("corpo_pos_x", 0), config_layout.get("corpo_pos_y", 
