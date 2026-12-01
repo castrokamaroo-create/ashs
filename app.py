@@ -1,11 +1,13 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Download Local e Aviso Atualizado
+# Versão com Download em ZIP e correção do NameError
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
 from PIL import Image, ImageOps, ImageDraw, ImageFont
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
+import io
+import zipfile
 
 load_dotenv()
 G = f"https://graph.facebook.com/{os.getenv('GRAPH_VERSION', 'v23.0')}"
@@ -205,8 +207,6 @@ def metricas(p):
 # ---------- Interface ----------
 st.set_page_config("Gerenciador de redes", "📣", layout="wide")
 st.title("📣 Gerenciador de redes")
-
-# ALTERAÇÃO 1: Aviso atualizado
 st.info("Em desenvolvimento...")
 
 t1, t2, t3, t4 = st.tabs(["Criar", "Fila", "Ao vivo", "Formatos"])
@@ -259,7 +259,7 @@ with t1:
     config_layout = {"pos_x": 0, "pos_y": 0, "zoom": 100, "texto": "", "txt_cor": "#FFFFFF", "txt_size": 50, "txt_pos_y": 80}
     
     with esq:
-        titulo = st.text_input("Título do post", help="Usado como nome da pasta ao salvar offline.")
+        titulo = st.text_input("Título do post", help="Usado como nome do arquivo ZIP.")
         nets = st.multiselect("Redes", REDES, default=["Instagram"])
         
         up = st.file_uploader("Imagem de Conteúdo (Fundo)", type=["jpg", "jpeg", "png", "webp"])
@@ -271,7 +271,6 @@ with t1:
             up_template = st.file_uploader("Envie o Template (PNG com transparência)", type=["png", "webp"])
             
             st.markdown("**Ajuste a Imagem de Fundo (Livre):**")
-            
             config_layout["pos_x"] = st.number_input("Posição X (Esquerda/Direita)", value=0, step=10)
             config_layout["pos_y"] = st.number_input("Posição Y (Cima/Baixo)", value=0, step=10)
             config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 1000, 100, step=10)
@@ -300,36 +299,34 @@ with t1:
         enviar = b2.button("Enviar", use_container_width=True)
         salvar = b3.button("Salvar post", use_container_width=True)
 
-        # ALTERAÇÃO 2: Botão de Download Local
+        # O Botão de Download agora fica dentro do escopo onde 'base' já existe e foi processado
         if up:
             st.markdown("---")
-            st.markdown("**Baixar apenas a arte final para o computador:**")
-            # Geramos a arte em tamanho real (Full HD) para download
-            # Usamos o primeiro formato selecionado como referência
+            st.markdown("**Baixar arte final apenas:**")
+            base_ref = ImageOps.exif_transpose(Image.open(up)).convert("RGBA")
             rede_ref = nets[0] if nets else "Instagram"
             f_ref = fmt(rede_ref, fm[rede_ref])
             
-            # Salva temporariamente para gerar o link de download
             temp_dl_path = f"uploads/download_{uuid.uuid4().hex}.jpg"
             base_path_dl = "uploads/temp_base_dl.png"
             tpl_path_dl = "uploads/temp_tpl_dl.png"
             
-            base.save(base_path_dl)
-            if template_img: template_img.save(tpl_path_dl)
+            base_ref.save(base_path_dl)
+            if up_template:
+                tpl_ref = ImageOps.exif_transpose(Image.open(up_template)).convert("RGBA")
+                tpl_ref.save(tpl_path_dl)
             
-            # Gera a imagem final
-            final_img_path = criar_arte(base_path_dl, tpl_path_dl if template_img else None, f_ref, config_layout)
+            final_img_path = criar_arte(base_path_dl, tpl_path_dl if up_template else None, f_ref, config_layout)
             
             with open(final_img_path, "rb") as file:
                 st.download_button(
-                    label="📥 Baixar Imagem Gerada",
+                    label="📥 Baixar Imagem (JPG)",
                     data=file,
                     file_name=f"arte_final_{nome_seguro(titulo) or 'post'}.jpg",
                     mime="image/jpeg",
                     use_container_width=True
                 )
             
-            # Limpa os arquivos temporários
             for p in [base_path_dl, tpl_path_dl, final_img_path]:
                 if os.path.exists(p): os.remove(p)
 
@@ -360,58 +357,47 @@ with t1:
         if "Instagram" in nets and not up:
             return "O Instagram exige uma imagem."
 
-    def criar_post(quando, status):
-        path, tpl_path = "", ""
-        if up:
-            path = f"uploads/{uuid.uuid4().hex}_{nome_seguro(up.name)}"
-            open(path, "wb").write(up.getvalue())
-        if up_template:
-            tpl_path = f"uploads/{uuid.uuid4().hex}_tpl_{nome_seguro(up_template.name)}"
-            open(tpl_path, "wb").write(up_template.getvalue())
-            
-        q("""insert into posts(legenda, img, template, tpl_pos_x, tpl_pos_y, tpl_zoom, 
-             txt_livre, txt_cor, txt_size, txt_pos_y, nets, fmts, quando, status) 
-             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-          (cap, path, tpl_path, 
-           config_layout.get("pos_x", 0), config_layout.get("pos_y", 0), config_layout.get("zoom", 100),
-           config_layout.get("texto", ""), config_layout.get("txt_cor", "#FFFFFF"), config_layout.get("txt_size", 50), config_layout.get("txt_pos_y", 80),
-           json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
-        return q("select max(id) as i from posts")[0]["i"]
-
-    if agendar:
-        erro = validar()
-        if erro: st.error(erro)
-        else:
-            criar_post(dt.datetime.combine(d, h), "agendado")
-            st.success("Agendado! Acompanhe na aba Fila.")
-
-    if enviar:
-        erro = validar()
-        if erro: st.error(erro)
-        else:
-            pid = criar_post(dt.datetime.now(), "publicando")
-            with st.spinner("Publicando…"):
-                publicar(pid)
-            r = q("select status, erro from posts where id=?", (pid,))[0]
-            if r["status"] == "publicado": st.success("Publicado!")
-            else: st.error(r["erro"] or "Falha ao publicar.")
-
+    # NOVO "SALVAR POST": Gera um ZIP com a imagem e o TXT
     if salvar:
         erro = validar(True)
-        if erro: st.error(erro)
+        if erro: 
+            st.error(erro)
         else:
-            pastas = []
-            for n in nets:
-                f = fmt(n, fm[n])
-                pasta = os.path.join(SALVOS, n, d.isoformat(), nome_seguro(titulo))
-                os.makedirs(pasta, exist_ok=True)
-                if base or template_img:
-                    img_final_path = criar_arte(path if up else None, tpl_path if up_template else None, f, config_layout)
-                    if os.path.exists(img_final_path):
-                        os.replace(img_final_path, os.path.join(pasta, "imagem.jpg"))
-                open(os.path.join(pasta, "legenda.txt"), "w", encoding="utf-8").write(cap)
-                pastas.append(os.path.abspath(pasta))
-            st.success("Post salvo em:\n\n" + "\n\n".join(f"`{p}`" for p in pastas))
+            # Gera a arte em memória
+            if up:
+                rede_ref = nets[0]
+                f_ref = fmt(rede_ref, fm[rede_ref])
+                
+                base_path_zip = "uploads/temp_base_zip.png"
+                tpl_path_zip = "uploads/temp_tpl_zip.png"
+                base.save(base_path_zip)
+                if template_img: template_img.save(tpl_path_zip)
+                
+                img_path = criar_arte(base_path_zip, tpl_path_zip if template_img else None, f_ref, config_layout)
+                
+                with open(img_path, "rb") as f:
+                    img_bytes = f.read()
+                
+                for p in [base_path_zip, tpl_path_zip, img_path]:
+                    if os.path.exists(p): os.remove(p)
+            else:
+                img_bytes = None
+
+            # Cria o arquivo ZIP em memória
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                if img_bytes:
+                    zip_file.writestr("imagem.jpg", img_bytes)
+                zip_file.writestr("legenda.txt", cap)
+            
+            st.success("Arquivo ZIP pronto para download!")
+            st.download_button(
+                label="📥 Baixar ZIP (Imagem + Legenda)",
+                data=zip_buffer.getvalue(),
+                file_name=f"{nome_seguro(titulo)}.zip",
+                mime="application/zip",
+                use_container_width=True
+            )
 
 with t2:
     for p in q("select * from posts order by quando"):
