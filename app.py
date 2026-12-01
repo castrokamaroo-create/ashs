@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão COMPLETA com Título/Corpo, Estilos e PX
+# Versão final: Título/Corpo, Estilos funcionais e Código Otimizado contra erros de corte
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -69,23 +69,14 @@ def q(sql, args=()):
         c.row_factory = sqlite3.Row
         return c.execute(sql, args).fetchall()
 
-# Recriando a tabela para incluir as novas colunas de Título e Corpo
 q("""drop table if exists posts""") 
-q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
-     tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
-     
-     titulo_txt text default '', titulo_fonte text default 'arial', titulo_cor text default '#FFFFFF', titulo_size integer default 80, 
-     titulo_pos_x integer default 0, titulo_pos_y integer default 30,
-     titulo_bold integer default 1, titulo_italic integer default 0, titulo_underline integer default 0,
-     titulo_align text default 'center', titulo_sombra integer default 1, titulo_sombra_cor text default '#000000', titulo_sombra_alfa integer default 255,
-
-     corpo_txt text default '', corpo_fonte text default 'arial', corpo_cor text default '#FFFFFF', corpo_size integer default 50, 
-     corpo_pos_x integer default 0, corpo_pos_y integer default 60,
-     corpo_bold integer default 0, corpo_italic integer default 0, corpo_underline integer default 0,
-     corpo_align text default 'center', corpo_sombra integer default 1, corpo_sombra_cor text default '#000000', corpo_sombra_alfa integer default 255,
-     
-     nets text, fmts text, quando text, status text default 'agendado',
-     ids text default '{}', erro text default '')""")
+# Tabela otimizada: Salva as configs de texto em JSON para evitar quebras de linha no código
+q("""create table if not exists posts(
+    id integer primary key, legenda text, img text, template text,
+    tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
+    titulo_json text default '{}', corpo_json text default '{}',
+    nets text, fmts text, quando text, status text default 'agendado',
+    ids text default '{}', erro text default '')""")
 
 q("""create table if not exists logs(id integer primary key, post_id integer,
      quando text, nivel text, msg text)""")
@@ -99,7 +90,6 @@ def log(post_id, nivel, msg):
 
 # ---------- Processamento de Texto ----------
 def desenhar_texto(canvas, config_prefix, config):
-    """Função auxiliar para desenhar texto formatado na imagem."""
     txt = config.get(f"{config_prefix}_txt", "")
     if not txt: return
 
@@ -143,7 +133,6 @@ def desenhar_texto(canvas, config_prefix, config):
     for i, linha in enumerate(linhas):
         if not linha: continue
         
-        # Simulação de Itálico
         if is_italic:
             bbox_line = draw.textbbox((0, 0), linha, font=font)
             tw = bbox_line[2] - bbox_line[0]
@@ -165,7 +154,6 @@ def desenhar_texto(canvas, config_prefix, config):
             canvas.alpha_composite(temp_img, (tx - 10, ty - 10))
             
         else:
-            # Texto Normal
             bbox = draw.textbbox((0, 0), linha, font=font)
             tw = bbox[2] - bbox[0]
             
@@ -238,7 +226,13 @@ def publicar(pid):
     q("update posts set status='publicando' where id=?", (pid,))
     ids, erros, fm = {}, [], json.loads(p["fmts"])
     
-    layout_config = {k: p[k] for k in p.keys() if k not in ['id', 'legenda', 'img', 'template', 'nets', 'fmts', 'quando', 'status', 'ids', 'erro']}
+    # Reconstrói as configurações de layout a partir do banco
+    layout_config = {
+        "pos_x": p["tpl_pos_x"], "pos_y": p["tpl_pos_y"], "zoom": p["tpl_zoom"],
+    }
+    # Junta as configs do título e do corpo
+    layout_config.update(json.loads(p["titulo_json"]))
+    layout_config.update(json.loads(p["corpo_json"]))
     
     try:
         for n in json.loads(p["nets"]):
@@ -456,16 +450,129 @@ with t1:
             tpl_path = f"uploads/{uuid.uuid4().hex}_tpl_{nome_seguro(up_template.name)}"
             open(tpl_path, "wb").write(up_template.getvalue())
             
-        q("""insert into posts(legenda, img, template, 
-             tpl_pos_x, tpl_pos_y, tpl_zoom,
-             titulo_txt, titulo_fonte, titulo_cor, titulo_size, titulo_pos_x, titulo_pos_y, titulo_bold, titulo_italic, titulo_underline, titulo_align, titulo_sombra, titulo_sombra_cor, titulo_sombra_alfa,
-             corpo_txt, corpo_fonte, corpo_cor, corpo_size, corpo_pos_x, corpo_pos_y, corpo_bold, corpo_italic, corpo_underline, corpo_align, corpo_sombra, corpo_sombra_cor, corpo_sombra_alfa,
-             nets, fmts, quando, status) 
-             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        # OTIMIZAÇÃO: Salva as configurações de texto como JSON (evita linhas gigantes no SQL)
+        titulo_config = {k.replace("titulo_", ""): v for k, v in config_layout.items() if k.startswith("titulo_")}
+        corpo_config = {k.replace("corpo_", ""): v for k, v in config_layout.items() if k.startswith("corpo_")}
+        
+        q("""insert into posts(legenda, img, template, tpl_pos_x, tpl_pos_y, tpl_zoom, titulo_json, corpo_json, nets, fmts, quando, status) 
+             values(?,?,?,?,?,?,?,?,?,?,?,?)""",
           (cap, path, tpl_path, 
            config_layout.get("pos_x", 0), config_layout.get("pos_y", 0), config_layout.get("zoom", 100),
-           config_layout.get("titulo_txt", ""), config_layout.get("titulo_fonte", "arial"), config_layout.get("titulo_cor", "#FFFFFF"), config_layout.get("titulo_size", 80), 
-           config_layout.get("titulo_pos_x", 0), config_layout.get("titulo_pos_y", 30), config_layout.get("titulo_bold", 1), config_layout.get("titulo_italic", 0), config_layout.get("titulo_underline", 0),
-           config_layout.get("titulo_align", "center"), config_layout.get("titulo_sombra", 1), config_layout.get("titulo_sombra_cor", "#000000"), config_layout.get("titulo_sombra_alfa", 255),
-           config_layout.get("corpo_txt", ""), config_layout.get("corpo_fonte", "arial"), config_layout.get("corpo_cor", "#FFFFFF"), config_layout.get("corpo_size", 50),
-           config_layout.get("corpo_pos_x", 0), config_layout.get("corpo_pos_y", 
+           json.dumps(titulo_config), json.dumps(corpo_config),
+           json.dumps(nets), json.dumps(fm), quando.isoformat(timespec="minutes"), status))
+        return q("select max(id) as i from posts")[0]["i"]
+
+    if agendar:
+        erro = validar()
+        if erro: st.error(erro)
+        else:
+            criar_post(dt.datetime.combine(d, h), "agendado")
+            st.success("Agendado! Acompanhe na aba Fila.")
+
+    if enviar:
+        erro = validar()
+        if erro: st.error(erro)
+        else:
+            pid = criar_post(dt.datetime.now(), "publicando")
+            with st.spinner("Publicando…"):
+                publicar(pid)
+            r = q("select status, erro from posts where id=?", (pid,))[0]
+            if r["status"] == "publicado": st.success("Publicado!")
+            else: st.error(r["erro"] or "Falha ao publicar.")
+
+    if salvar:
+        erro = validar(True)
+        if erro: 
+            st.error(erro)
+        else:
+            if up:
+                rede_ref = nets[0]
+                f_ref = fmt(rede_ref, fm[rede_ref])
+                
+                base_path_zip = "uploads/temp_base_zip.png"
+                tpl_path_zip = "uploads/temp_tpl_zip.png"
+                base.save(base_path_zip)
+                if template_img: template_img.save(tpl_path_zip)
+                
+                img_path = criar_arte(base_path_zip, tpl_path_zip if template_img else None, f_ref, config_layout)
+                
+                with open(img_path, "rb") as f:
+                    img_bytes = f.read()
+                
+                for p in [base_path_zip, tpl_path_zip, img_path]:
+                    if os.path.exists(p): os.remove(p)
+            else:
+                img_bytes = None
+
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                if img_bytes:
+                    zip_file.writestr("imagem.jpg", img_bytes)
+                zip_file.writestr("legenda.txt", cap)
+            
+            st.success("Arquivo ZIP pronto para download!")
+            st.download_button(
+                label="📥 Baixar ZIP (Imagem + Legenda)",
+                data=zip_buffer.getvalue(),
+                file_name=f"{nome_seguro(titulo)}.zip",
+                mime="application/zip",
+                use_container_width=True
+            )
+
+with t2:
+    for p in q("select * from posts order by quando"):
+        i = p["id"]
+        with st.expander(f"{ICON[p['status']]} {p['quando'].replace('T', ' ')} · {', '.join(json.loads(p['nets']))}"):
+            if p["img"]:
+                st.image(p["img"], width=160)
+            if p["status"] == "agendado":
+                nc = st.text_area("Legenda", p["legenda"], key=f"c{i}")
+                nd = st.text_input("Data/hora (AAAA-MM-DDTHH:MM)", p["quando"], key=f"d{i}")
+                a, b, c = st.columns(3)
+                if a.button("Salvar", key=f"s{i}"):
+                    q("update posts set legenda=?, quando=? where id=?", (nc, nd, i)); st.rerun()
+                if b.button("Publicar agora", key=f"p{i}"):
+                    publicar(i); st.rerun()
+                if c.button("Excluir", key=f"x{i}"):
+                    q("delete posts where id=?", (i,)); st.rerun()
+            else:
+                st.write(p["legenda"])
+                if p["erro"]: st.error(p["erro"])
+                if st.button("Excluir", key=f"x{i}"):
+                    q("delete posts where id=?", (i,)); st.rerun()
+
+@st.fragment(run_every=30)
+def ao_vivo():
+    posts = q("select * from posts where status in ('publicado','parcial') order by quando desc")
+    if not posts: st.info("As métricas aparecem aqui depois da primeira publicação.")
+    for p in posts:
+        st.markdown(f"**{p['legenda'][:60] or '(sem legenda)'}**")
+        for rede, v in metricas(p).items():
+            if rede == "erro": st.caption(f"Não foi possível ler métricas: {v}")
+            elif rede == "aviso": st.caption(v)
+            else: st.caption(f"{rede}: ❤ {v[0]} · 💬 {v[1]}" + (f" · ↗ {v[2]}" if v[2] is not None else ""))
+
+with t3:
+    st.caption("Atualiza sozinho a cada 30 segundos.")
+    ao_vivo()
+
+with t4:
+    st.caption("Confira as medidas nas páginas oficiais de cada rede e ajuste aqui quando mudarem.")
+    novo = st.data_editor(formatos(), num_rows="dynamic", use_container_width=True)
+    if st.button("Salvar formatos"):
+        registros = novo.to_dict("records") if hasattr(novo, "to_dict") else list(novo)
+        for r in registros:
+            if not all(k in r for k in ("rede", "nome", "w", "h", "limite")):
+                st.error(f"Formato inválido: {r}")
+                st.stop()
+        json.dump(registros, open("formatos.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        st.success("Salvo.")
+
+# ---------- Rodapé ----------
+st.markdown("---")
+st.markdown(
+    "<div style='text-align: center; color: gray; font-size: 14px; padding-bottom: 20px;'>"
+    "> Criador por ☕ castro, kamaroo_"
+    "</div>", 
+    unsafe_allow_html=True
+)
