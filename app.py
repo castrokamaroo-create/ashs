@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Título/Corpo, Correção de Estilos e Tamanho em PX
+# Versão com Título/Corpo, Correção de Estilos (Negrito/Itálico/Sublinhado) e Tamanho em PX
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -70,7 +70,7 @@ def q(sql, args=()):
         return c.execute(sql, args).fetchall()
 
 # Recriando a tabela para incluir as novas colunas de Título e Corpo
-q("""drop table if exists posts""") # ATENÇÃO: Limpa os posts antigos para atualizar a estrutura
+q("""drop table if exists posts""") 
 q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
      tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
      
@@ -97,8 +97,8 @@ def log(post_id, nivel, msg):
     except Exception:
         pass
 
-# ---------- Processamento de Texto (Auxiliar) ----------
-def desenhar_texto(canvas, texto, config_prefix, config):
+# ---------- Processamento de Texto ----------
+def desenhar_texto(canvas, config_prefix, config):
     """Função auxiliar para desenhar texto formatado na imagem."""
     txt = config.get(f"{config_prefix}_txt", "")
     if not txt: return
@@ -143,21 +143,19 @@ def desenhar_texto(canvas, texto, config_prefix, config):
     for i, linha in enumerate(linhas):
         if not linha: continue
         
-        # Simulação de Itálico: Se ativo, cria uma imagem temporária, inclina e cola
-        # Como o PIL não faz itálico nativo, usamos essa gambiarra técnica
+        # Simulação de Itálico
         if is_italic:
-            # Cria uma imagem transparente do tamanho da linha
             bbox_line = draw.textbbox((0, 0), linha, font=font)
             tw = bbox_line[2] - bbox_line[0]
             th = bbox_line[3] - bbox_line[1]
             temp_img = Image.new("RGBA", (tw + 20, th + 20), (0,0,0,0))
             temp_draw = ImageDraw.Draw(temp_img)
             
-            # Desenha sombra na temp
+            # Desenha sombra (com contorno se for negrito)
             if s_cor: temp_draw.text((10, 10), linha, font=font, fill=s_cor, stroke_width=1 if is_bold else 0)
-            # Desenha texto na temp
+            # Desenha texto
             temp_draw.text((10, 10), linha, font=font, fill=cor, stroke_width=1 if is_bold else 0)
-            # Desenha sublinhado na temp
+            # Desenha sublinhado
             if is_underline: temp_draw.line([(10, 10 + font_size), (10 + tw, 10 + font_size)], fill=cor, width=2)
             
             # Inclina a imagem (Itálico forçado)
@@ -171,7 +169,7 @@ def desenhar_texto(canvas, texto, config_prefix, config):
             canvas.alpha_composite(temp_img, (tx - 10, ty - 10))
             
         else:
-            # Texto Normal (sem itálico)
+            # Texto Normal
             bbox = draw.textbbox((0, 0), linha, font=font)
             tw = bbox[2] - bbox[0]
             
@@ -181,10 +179,10 @@ def desenhar_texto(canvas, texto, config_prefix, config):
                 
             ty = ty_base + (i * espacamento)
             
-            # Sombra
+            # Sombra (com contorno)
             if s_cor: draw.text((tx+2, ty+2), linha, font=font, fill=s_cor, stroke_width=1 if is_bold else 0)
             
-            # Texto Principal
+            # Texto Principal (com contorno)
             draw.text((tx, ty), linha, font=font, fill=cor, stroke_width=1 if is_bold else 0)
             
             # Sublinhado
@@ -209,9 +207,8 @@ def criar_arte(base_path, template_path, f, config):
         tpl = ImageOps.fit(tpl, (w, h), Image.LANCZOS)
         canvas.alpha_composite(tpl)
 
-    # Desenha Título e Corpo separadamente
-    desenhar_texto(canvas, config.get("titulo_txt"), "titulo", config)
-    desenhar_texto(canvas, config.get("corpo_txt"), "corpo", config)
+    desenhar_texto(canvas, "titulo", config)
+    desenhar_texto(canvas, "corpo", config)
 
     out = f"uploads/arte_final_{uuid.uuid4().hex}.jpg"
     canvas.convert("RGB").save(out, quality=92)
@@ -250,7 +247,6 @@ def publicar(pid):
     q("update posts set status='publicando' where id=?", (pid,))
     ids, erros, fm = {}, [], json.loads(p["fmts"])
     
-    # Constrói o dicionário de configuração a partir do banco de dados
     layout_config = {k: p[k] for k in p.keys() if k not in ['id', 'legenda', 'img', 'template', 'nets', 'fmts', 'quando', 'status', 'ids', 'erro']}
     
     try:
@@ -348,14 +344,11 @@ with t1:
     d = dt.date.today()
     h = (dt.datetime.now() + dt.timedelta(hours=1)).time().replace(second=0, microsecond=0)
     
-    # Inicializa o config_layout com valores padrão
-    config_layout = {k: v for k, v in q("select * from posts limit 1")[0].items() if k not in ['id', 'legenda', 'img', 'template', 'nets', 'fmts', 'quando', 'status', 'ids', 'erro']} if q("select * from posts limit 1") else {}
-    if not config_layout:
-        config_layout = {
-            "pos_x": 0, "pos_y": 0, "zoom": 100,
-            "titulo_txt": "", "titulo_fonte": "arial", "titulo_cor": "#FFFFFF", "titulo_size": 80, "titulo_pos_x": 0, "titulo_pos_y": 30, "titulo_bold": 1, "titulo_italic": 0, "titulo_underline": 0, "titulo_align": "center", "titulo_sombra": 1, "titulo_sombra_cor": "#000000", "titulo_sombra_alfa": 255,
-            "corpo_txt": "", "corpo_fonte": "arial", "corpo_cor": "#FFFFFF", "corpo_size": 50, "corpo_pos_x": 0, "corpo_pos_y": 60, "corpo_bold": 0, "corpo_italic": 0, "corpo_underline": 0, "corpo_align": "center", "corpo_sombra": 1, "corpo_sombra_cor": "#000000", "corpo_sombra_alfa": 255,
-        }
+    config_layout = {
+        "pos_x": 0, "pos_y": 0, "zoom": 100,
+        "titulo_txt": "", "titulo_fonte": "arial", "titulo_cor": "#FFFFFF", "titulo_size": 80, "titulo_pos_x": 0, "titulo_pos_y": 30, "titulo_bold": 1, "titulo_italic": 0, "titulo_underline": 0, "titulo_align": "center", "titulo_sombra": 1, "titulo_sombra_cor": "#000000", "titulo_sombra_alfa": 255,
+        "corpo_txt": "", "corpo_fonte": "arial", "corpo_cor": "#FFFFFF", "corpo_size": 50, "corpo_pos_x": 0, "corpo_pos_y": 60, "corpo_bold": 0, "corpo_italic": 0, "corpo_underline": 0, "corpo_align": "center", "corpo_sombra": 1, "corpo_sombra_cor": "#000000", "corpo_sombra_alfa": 255,
+    }
     
     with esq:
         titulo = st.text_input("Título do post", help="Usado como nome do arquivo ZIP.")
@@ -475,4 +468,12 @@ with t1:
         q("""insert into posts(legenda, img, template, 
              tpl_pos_x, tpl_pos_y, tpl_zoom,
              titulo_txt, titulo_fonte, titulo_cor, titulo_size, titulo_pos_x, titulo_pos_y, titulo_bold, titulo_italic, titulo_underline, titulo_align, titulo_sombra, titulo_sombra_cor, titulo_sombra_alfa,
-             corpo_txt, corpo_fonte, corpo_cor, corpo
+             corpo_txt, corpo_fonte, corpo_cor, corpo_size, corpo_pos_x, corpo_pos_y, corpo_bold, corpo_italic, corpo_underline, corpo_align, corpo_sombra, corpo_sombra_cor, corpo_sombra_alfa,
+             nets, fmts, quando, status) 
+             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (cap, path, tpl_path, 
+           config_layout.get("pos_x", 0), config_layout.get("pos_y", 0), config_layout.get("zoom", 100),
+           config_layout.get("titulo_txt", ""), config_layout.get("titulo_fonte", "arial"), config_layout.get("titulo_cor", "#FFFFFF"), config_layout.get("titulo_size", 80), 
+           config_layout.get("titulo_pos_x", 0), config_layout.get("titulo_pos_y", 30), config_layout.get("titulo_bold", 1), config_layout.get("titulo_italic", 0), config_layout.get("titulo_underline", 0),
+           config_layout.get("titulo_align", "center"), config_layout.get("titulo_sombra", 1), config_layout.get("titulo_sombra_cor", "#000000"), config_layout.get("titulo_sombra_alfa", 255),
+           config_layout.get("corpo_txt", ""), config_layout.get
