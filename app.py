@@ -1,5 +1,5 @@
 # app.py — Gerenciador de redes (Facebook + Instagram)
-# Versão com Movimentação Livre Infinita (Setas e Números)
+# Versão com Download Local e Aviso Atualizado
 
 import os, re, html, json, time, sqlite3, uuid, datetime as dt
 import requests, streamlit as st
@@ -42,7 +42,7 @@ def q(sql, args=()):
         return c.execute(sql, args).fetchall()
 
 q("""create table if not exists posts(id integer primary key, legenda text, img text, template text,
-     tpl_pos_x integer default 50, tpl_pos_y integer default 50, tpl_zoom integer default 100,
+     tpl_pos_x integer default 0, tpl_pos_y integer default 0, tpl_zoom integer default 100,
      txt_livre text default '', txt_cor text default '#FFFFFF', txt_size integer default 50, txt_pos_y integer default 80,
      nets text, fmts text, quando text, status text default 'agendado',
      ids text default '{}', erro text default '')""")
@@ -70,12 +70,9 @@ def criar_arte(base_path, template_path, f, config):
         nw, nh = int(w * zoom), int(h * zoom)
         im = ImageOps.fit(im, (nw, nh), Image.LANCZOS)
         
-        # Posição em pixels brutos (permite ir para qualquer lugar)
-        # O padrão 50 significa centralizado.
-        pos_x = config.get("pos_x", 50)
-        pos_y = config.get("pos_y", 50)
+        pos_x = config.get("pos_x", 0)
+        pos_y = config.get("pos_y", 0)
         
-        # Centraliza a imagem no canvas baseado na posição
         offset_x = int((w - nw) / 2) + pos_x
         offset_y = int((h - nh) / 2) + pos_y
         
@@ -208,8 +205,10 @@ def metricas(p):
 # ---------- Interface ----------
 st.set_page_config("Gerenciador de redes", "📣", layout="wide")
 st.title("📣 Gerenciador de redes")
-if not (TOKEN and PAGE):
-    st.warning("Preencha o arquivo .env (veja o README) para publicar de verdade.")
+
+# ALTERAÇÃO 1: Aviso atualizado
+st.info("Em desenvolvimento...")
+
 t1, t2, t3, t4 = st.tabs(["Criar", "Fila", "Ao vivo", "Formatos"])
 
 def nome_seguro(s):
@@ -273,7 +272,6 @@ with t1:
             
             st.markdown("**Ajuste a Imagem de Fundo (Livre):**")
             
-            # Sliders amplos (o usuário pode deslizar ou clicar no número e digitar)
             config_layout["pos_x"] = st.number_input("Posição X (Esquerda/Direita)", value=0, step=10)
             config_layout["pos_y"] = st.number_input("Posição Y (Cima/Baixo)", value=0, step=10)
             config_layout["zoom"] = st.slider("Zoom (Tamanho)", 10, 1000, 100, step=10)
@@ -301,6 +299,39 @@ with t1:
         agendar = b1.button("Agendar", type="primary", disabled=not prog, use_container_width=True)
         enviar = b2.button("Enviar", use_container_width=True)
         salvar = b3.button("Salvar post", use_container_width=True)
+
+        # ALTERAÇÃO 2: Botão de Download Local
+        if up:
+            st.markdown("---")
+            st.markdown("**Baixar apenas a arte final para o computador:**")
+            # Geramos a arte em tamanho real (Full HD) para download
+            # Usamos o primeiro formato selecionado como referência
+            rede_ref = nets[0] if nets else "Instagram"
+            f_ref = fmt(rede_ref, fm[rede_ref])
+            
+            # Salva temporariamente para gerar o link de download
+            temp_dl_path = f"uploads/download_{uuid.uuid4().hex}.jpg"
+            base_path_dl = "uploads/temp_base_dl.png"
+            tpl_path_dl = "uploads/temp_tpl_dl.png"
+            
+            base.save(base_path_dl)
+            if template_img: template_img.save(tpl_path_dl)
+            
+            # Gera a imagem final
+            final_img_path = criar_arte(base_path_dl, tpl_path_dl if template_img else None, f_ref, config_layout)
+            
+            with open(final_img_path, "rb") as file:
+                st.download_button(
+                    label="📥 Baixar Imagem Gerada",
+                    data=file,
+                    file_name=f"arte_final_{nome_seguro(titulo) or 'post'}.jpg",
+                    mime="image/jpeg",
+                    use_container_width=True
+                )
+            
+            # Limpa os arquivos temporários
+            for p in [base_path_dl, tpl_path_dl, final_img_path]:
+                if os.path.exists(p): os.remove(p)
 
     base = ImageOps.exif_transpose(Image.open(up)).convert("RGBA") if up else None
     template_img = ImageOps.exif_transpose(Image.open(up_template)).convert("RGBA") if up_template else None
